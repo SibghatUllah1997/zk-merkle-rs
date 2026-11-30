@@ -1193,6 +1193,116 @@ impl SumAbsenceProof {
     }
 }
 
+/// Naive multi-account absence proof: one independent gap proof per query.
+///
+/// Neighbour siblings are not shared across queries. Verification is
+/// exactly "every contained [`SumAbsenceProof`] verifies against the same
+/// root". Overlapping neighbours can be compressed later without changing
+/// this type's meaning.
+///
+/// ```
+/// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
+///
+/// let tree = MerkleSumTree::from_sorted_leaves([
+///     SumLeaf::new([1u8; 32], 40),
+///     SumLeaf::new([3u8; 32], 8),
+///     SumLeaf::new([5u8; 32], 2),
+/// ])
+/// .expect("sorted");
+/// let multi = tree
+///     .prove_absent_many([[2u8; 32], [4u8; 32]])
+///     .expect("missing");
+/// assert_eq!(multi.len(), 2);
+/// assert_eq!(multi.queries()[0], [2u8; 32]);
+/// assert_eq!(multi.items[0], tree.prove_absent(&[2u8; 32]).unwrap());
+/// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SumAbsentMultiProof {
+    /// Per-query absence proofs, in the order the caller requested them.
+    pub items: Vec<SumAbsenceProof>,
+}
+
+impl SumAbsentMultiProof {
+    /// Number of single-account absence proofs in this bundle.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// `true` when no accounts were requested.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Account ids claimed to be missing, in caller order.
+    pub fn queries(&self) -> Vec<AccountId> {
+        self.items.iter().map(|item| item.query).collect()
+    }
+
+    /// Shared `leaf_count` on every neighbour path, or `None` if the bundle
+    /// is empty or the items disagree.
+    pub fn leaf_count(&self) -> Option<usize> {
+        let mut counts = self.items.iter().filter_map(|item| {
+            item.left
+                .as_ref()
+                .or(item.right.as_ref())
+                .map(|neighbor| neighbor.proof.leaf_count)
+        });
+        let first = counts.next()?;
+        counts.all(|count| count == first).then_some(first)
+    }
+
+    /// Verify every contained proof against the same published root.
+    ///
+    /// An empty bundle is treated as vacuously true for any root. The first
+    /// item that fails is returned; later items are not checked.
+    pub fn verify(&self, root: &SumNode) -> Result<(), AbsenceError> {
+        self.items.iter().try_for_each(|item| item.verify(root))
+    }
+
+    /// Verify every contained proof against a published [`commit_sum_root`]
+    /// wrap for `leaf_count` accounts.
+    ///
+    /// An empty bundle is vacuously true. A proof that claims a different
+    /// tree size fails even when the bare root hash would still match.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
+    ///
+    /// let tree = MerkleSumTree::from_sorted_leaves([
+    ///     SumLeaf::new([1u8; 32], 40),
+    ///     SumLeaf::new([3u8; 32], 8),
+    /// ])
+    /// .expect("sorted");
+    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let multi = tree.prove_absent_many([[2u8; 32]]).expect("missing");
+    /// assert!(multi.verify_committed(commitment, 2).is_ok());
+    /// assert!(multi.verify_committed(commitment, 3).is_err());
+    /// ```
+    pub fn verify_committed(
+        &self,
+        commitment: [u8; 32],
+        leaf_count: usize,
+    ) -> Result<(), AbsenceError> {
+        self.items
+            .iter()
+            .try_for_each(|item| item.verify_committed(commitment, leaf_count))
+    }
+}
+
+impl core::fmt::Display for SumAbsentMultiProof {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "count={}, items=[", self.items.len())?;
+        for (i, item) in self.items.iter().enumerate() {
+            if i > 0 {
+                write!(f, "; ")?;
+            }
+            write!(f, "account={}", to_hex32(&item.query))?;
+        }
+        write!(f, "]")
+    }
+}
+
 impl MerkleSumTree {
     /// Inclusion proof for the leaf at `index`, or `None` if out of range.
     ///
@@ -1341,6 +1451,39 @@ impl MerkleSumTree {
             indices.push(self.position(&account)?);
         }
         self.prove_many(indices)
+    }
+
+    /// Bundle independent absence proofs for `accounts`, in caller order.
+    ///
+    /// Returns `None` if the tree is empty, the ids are not strictly
+    /// increasing, or any requested id is present. Duplicates are kept, so
+    /// the same missing account can appear twice if the caller asked twice.
+    /// An empty account list yields an empty [`SumAbsentMultiProof`],
+    /// including on an empty or unsorted tree.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
+    ///
+    /// let tree = MerkleSumTree::from_sorted_leaves([
+    ///     SumLeaf::new([1u8; 32], 40),
+    ///     SumLeaf::new([3u8; 32], 8),
+    /// ])
+    /// .expect("sorted");
+    /// let multi = tree
+    ///     .prove_absent_many([[0u8; 32], [2u8; 32], [0u8; 32]])
+    ///     .expect("missing");
+    /// assert_eq!(multi.queries(), vec![[0u8; 32], [2u8; 32], [0u8; 32]]);
+    /// assert!(tree.prove_absent_many([[1u8; 32]]).is_none());
+    /// ```
+    pub fn prove_absent_many<I>(&self, accounts: I) -> Option<SumAbsentMultiProof>
+    where
+        I: IntoIterator<Item = AccountId>,
+    {
+        let mut items = Vec::new();
+        for account in accounts {
+            items.push(self.prove_absent(&account)?);
+        }
+        Some(SumAbsentMultiProof { items })
     }
 }
 
@@ -2638,6 +2781,83 @@ mod tests {
             .prove_accounts(core::iter::empty::<AccountId>())
             .expect("empty request");
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn prove_absent_many_preserves_order_and_duplicates() {
+        let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8), leaf(5, 2)])
+            .expect("sorted");
+        let multi = tree
+            .prove_absent_many([[2u8; 32], [0u8; 32], [2u8; 32], [9u8; 32]])
+            .expect("missing");
+        assert_eq!(multi.len(), 4);
+        assert_eq!(
+            multi.queries(),
+            vec![[2u8; 32], [0u8; 32], [2u8; 32], [9u8; 32]]
+        );
+        assert_eq!(multi.items[0], tree.prove_absent(&[2u8; 32]).unwrap());
+        assert_eq!(multi.items[1], tree.prove_absent(&[0u8; 32]).unwrap());
+        assert_eq!(multi.items[3], tree.prove_absent(&[9u8; 32]).unwrap());
+        assert_eq!(multi.leaf_count(), Some(3));
+        assert!(tree.prove_absent_many([[1u8; 32]]).is_none());
+        assert!(tree.prove_absent_many([[2u8; 32], [3u8; 32]]).is_none());
+        let shown = multi.to_string();
+        assert!(shown.starts_with("count=4, items=["));
+        assert!(shown.contains("account="));
+    }
+
+    #[test]
+    fn prove_absent_many_empty_request_and_unsorted_tree() {
+        let empty = MerkleSumTree::from_leaves([]).expect("empty");
+        let none = empty
+            .prove_absent_many(core::iter::empty::<AccountId>())
+            .expect("empty request");
+        assert!(none.is_empty());
+        assert_eq!(none.queries(), Vec::<AccountId>::new());
+        assert_eq!(none.to_string(), "count=0, items=[]");
+        assert!(empty.prove_absent_many([[1u8; 32]]).is_none());
+
+        let unsorted = MerkleSumTree::from_leaves([leaf(2, 1), leaf(1, 1)]).expect("fits");
+        assert!(!unsorted.is_sorted_unique());
+        assert!(unsorted.prove_absent_many([[3u8; 32]]).is_none());
+        let none = unsorted
+            .prove_absent_many(core::iter::empty::<AccountId>())
+            .expect("empty request");
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn prove_absent_many_verifies_against_one_root() {
+        let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8), leaf(5, 2)])
+            .expect("sorted");
+        let root = tree.root_node().expect("non-empty");
+        let commitment = tree.committed_root().expect("non-empty");
+        let multi = tree
+            .prove_absent_many([[0u8; 32], [2u8; 32], [9u8; 32]])
+            .expect("missing");
+        assert_eq!(multi.verify(&root), Ok(()));
+        assert_eq!(multi.verify_committed(commitment, 3), Ok(()));
+        assert!(multi.verify_committed(commitment, 4).is_err());
+
+        let empty = SumAbsentMultiProof::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.leaf_count(), None);
+        assert_eq!(empty.verify(&root), Ok(()));
+        assert_eq!(empty.verify_committed(commitment, 3), Ok(()));
+    }
+
+    #[test]
+    fn a_tampered_absent_bundle_item_fails_verification() {
+        let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8)]).expect("sorted");
+        let root = tree.root_node().expect("non-empty");
+        let commitment = tree.committed_root().expect("non-empty");
+        let mut multi = tree.prove_absent_many([[2u8; 32]]).expect("missing");
+        multi.items[0].query = [4u8; 32];
+        assert_eq!(multi.verify(&root), Err(AbsenceError::NotBounded));
+        assert_eq!(
+            multi.verify_committed(commitment, 2),
+            Err(AbsenceError::NotBounded)
+        );
     }
 
     #[test]
