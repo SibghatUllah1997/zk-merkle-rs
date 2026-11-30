@@ -2044,6 +2044,206 @@ pub fn parse_sum_multi_text(text: &str) -> Result<SumMultiProof, SumProofTextErr
     Ok(SumMultiProof { items })
 }
 
+/// Render a multi-account absence proof as `key=value` lines.
+///
+/// ```text
+/// kind=absent-multi
+/// count=<n>
+/// 0.account=<64 hex query>
+/// 0.left.account=<64 hex>
+/// 0.left.amount=<decimal>
+/// 0.left.index=<leaf index>
+/// 0.left.leaf_count=<leaves in the tree>
+/// 0.left.step=L|R:<32-byte hex>:<sibling sum>
+/// ```
+///
+/// ```
+/// use merkle_tree::sum::{
+///     parse_sum_absent_multi_text, sum_absent_multi_to_text, MerkleSumTree, SumLeaf,
+/// };
+///
+/// let tree = MerkleSumTree::from_sorted_leaves([
+///     SumLeaf::new([1u8; 32], 40),
+///     SumLeaf::new([3u8; 32], 8),
+/// ])
+/// .unwrap();
+/// let multi = tree.prove_absent_many([[2u8; 32]]).unwrap();
+/// let text = sum_absent_multi_to_text(&multi);
+/// let parsed = parse_sum_absent_multi_text(&text).unwrap();
+/// assert_eq!(parsed, multi);
+/// assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+/// ```
+pub fn sum_absent_multi_to_text(proof: &SumAbsentMultiProof) -> String {
+    let mut out = format!("kind=absent-multi\ncount={}\n", proof.items.len());
+    for (i, item) in proof.items.iter().enumerate() {
+        out.push_str(&format!("{i}.account={}\n", to_hex32(&item.query)));
+        if let Some(left) = &item.left {
+            write_absence_neighbor(&mut out, &format!("{i}.left"), left);
+        }
+        if let Some(right) = &item.right {
+            write_absence_neighbor(&mut out, &format!("{i}.right"), right);
+        }
+    }
+    out
+}
+
+struct AbsentItemSlots {
+    query: Option<AccountId>,
+    left: NeighborSlots,
+    right: NeighborSlots,
+}
+
+impl AbsentItemSlots {
+    fn new() -> Self {
+        Self {
+            query: None,
+            left: NeighborSlots::new(),
+            right: NeighborSlots::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.query.is_none() && self.left.is_empty() && self.right.is_empty()
+    }
+}
+
+/// Parse text written by [`sum_absent_multi_to_text`].
+///
+/// Blank lines and `#` comments are skipped. Unknown keys are rejected.
+/// Parsing does not verify; call [`SumAbsentMultiProof::verify`] with the
+/// published root afterwards.
+pub fn parse_sum_absent_multi_text(text: &str) -> Result<SumAbsentMultiProof, SumProofTextError> {
+    let mut kind = None;
+    let mut count = None;
+    let mut slots: Vec<AbsentItemSlots> = Vec::new();
+
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let bad = |message: String| SumProofTextError::BadLine {
+            line: idx + 1,
+            message,
+        };
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| bad(String::from("expected key=value")))?;
+        let value = value.trim();
+        let key = key.trim();
+        match key {
+            "kind" => {
+                if value != "absent-multi" {
+                    return Err(bad(format!("expected kind=absent-multi, got {value:?}")));
+                }
+                set_once(&mut kind, (), "kind")?;
+            }
+            "count" => {
+                let v = value
+                    .parse::<usize>()
+                    .map_err(|_| bad(format!("invalid count {value:?}")))?;
+                set_once(&mut count, v, "count")?;
+            }
+            other => {
+                let (index, field) =
+                    parse_item_key(other).ok_or_else(|| bad(format!("unknown key {other:?}")))?;
+                if index >= slots.len() {
+                    slots.resize_with(index + 1, AbsentItemSlots::new);
+                }
+                let slot = &mut slots[index];
+                match field {
+                    "account" => {
+                        let id = try_from_hex32(value).map_err(|err| bad(err.to_string()))?;
+                        set_once(&mut slot.query, id, "account")?;
+                    }
+                    "left.account" => {
+                        let id = try_from_hex32(value).map_err(|err| bad(err.to_string()))?;
+                        set_once(&mut slot.left.account, id, "left.account")?;
+                    }
+                    "left.amount" => {
+                        let v = value
+                            .parse::<u128>()
+                            .map_err(|_| bad(format!("invalid amount {value:?}")))?;
+                        set_once(&mut slot.left.amount, v, "left.amount")?;
+                    }
+                    "left.index" => {
+                        let v = value
+                            .parse::<usize>()
+                            .map_err(|_| bad(format!("invalid index {value:?}")))?;
+                        set_once(&mut slot.left.index, v, "left.index")?;
+                    }
+                    "left.leaf_count" => {
+                        let v = value
+                            .parse::<usize>()
+                            .map_err(|_| bad(format!("invalid leaf_count {value:?}")))?;
+                        set_once(&mut slot.left.leaf_count, v, "left.leaf_count")?;
+                    }
+                    "left.step" => slot.left.steps.push(parse_sum_step(value).map_err(bad)?),
+                    "right.account" => {
+                        let id = try_from_hex32(value).map_err(|err| bad(err.to_string()))?;
+                        set_once(&mut slot.right.account, id, "right.account")?;
+                    }
+                    "right.amount" => {
+                        let v = value
+                            .parse::<u128>()
+                            .map_err(|_| bad(format!("invalid amount {value:?}")))?;
+                        set_once(&mut slot.right.amount, v, "right.amount")?;
+                    }
+                    "right.index" => {
+                        let v = value
+                            .parse::<usize>()
+                            .map_err(|_| bad(format!("invalid index {value:?}")))?;
+                        set_once(&mut slot.right.index, v, "right.index")?;
+                    }
+                    "right.leaf_count" => {
+                        let v = value
+                            .parse::<usize>()
+                            .map_err(|_| bad(format!("invalid leaf_count {value:?}")))?;
+                        set_once(&mut slot.right.leaf_count, v, "right.leaf_count")?;
+                    }
+                    "right.step" => slot.right.steps.push(parse_sum_step(value).map_err(bad)?),
+                    _ => return Err(bad(format!("unknown key {other:?}"))),
+                }
+            }
+        }
+    }
+
+    kind.ok_or(SumProofTextError::Missing("kind"))?;
+    let claimed = count.ok_or(SumProofTextError::Missing("count"))?;
+    if slots.len() != claimed {
+        return Err(SumProofTextError::BadLine {
+            line: 1,
+            message: format!("count is {claimed}, found {} items", slots.len()),
+        });
+    }
+    let mut items = Vec::with_capacity(claimed);
+    for (i, slot) in slots.into_iter().enumerate() {
+        if slot.is_empty() {
+            return Err(SumProofTextError::BadLine {
+                line: 1,
+                message: format!("item {i} is missing"),
+            });
+        }
+        let query = slot.query.ok_or(SumProofTextError::Missing("account"))?;
+        items.push(SumAbsenceProof {
+            query,
+            left: slot.left.finish(
+                "left.account",
+                "left.amount",
+                "left.index",
+                "left.leaf_count",
+            )?,
+            right: slot.right.finish(
+                "right.account",
+                "right.amount",
+                "right.index",
+                "right.leaf_count",
+            )?,
+        });
+    }
+    Ok(SumAbsentMultiProof { items })
+}
+
 impl MerkleSumTree {
     /// Index of the first leaf whose account id is `account_id`.
     pub fn position(&self, account_id: &AccountId) -> Option<usize> {
@@ -2781,6 +2981,33 @@ mod tests {
             .prove_accounts(core::iter::empty::<AccountId>())
             .expect("empty request");
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn absent_multi_text_round_trips_and_rejects_junk() {
+        let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8), leaf(5, 2)])
+            .expect("sorted");
+        let multi = tree
+            .prove_absent_many([[0u8; 32], [2u8; 32], [9u8; 32]])
+            .expect("missing");
+        let text = sum_absent_multi_to_text(&multi);
+        assert!(text.starts_with("kind=absent-multi\ncount=3\n"));
+        let parsed = parse_sum_absent_multi_text(&text).expect("parse");
+        assert_eq!(parsed, multi);
+        assert_eq!(parsed.verify(&tree.root_node().unwrap()), Ok(()));
+
+        let empty_text = sum_absent_multi_to_text(&SumAbsentMultiProof::default());
+        assert_eq!(empty_text, "kind=absent-multi\ncount=0\n");
+        assert_eq!(
+            parse_sum_absent_multi_text(&empty_text).unwrap(),
+            SumAbsentMultiProof::default()
+        );
+
+        let skipped = format!("# comment\n\n{text}");
+        assert_eq!(parse_sum_absent_multi_text(&skipped).unwrap(), multi);
+        assert!(parse_sum_absent_multi_text("kind=multi\ncount=0\n").is_err());
+        assert!(parse_sum_absent_multi_text("kind=absent-multi\n").is_err());
+        assert!(parse_sum_absent_multi_text("kind=absent-multi\ncount=1\n").is_err());
     }
 
     #[test]
