@@ -204,6 +204,8 @@ fn help_mentions_sum_prove_and_verify() {
     assert!(text.contains("merkle sum-verify-absent"));
     assert!(text.contains("merkle sum-prove-many"));
     assert!(text.contains("merkle sum-verify-many"));
+    assert!(text.contains("merkle sum-absent-many"));
+    assert!(text.contains("merkle sum-verify-absent-many"));
 }
 
 #[test]
@@ -309,6 +311,57 @@ fn sum_prove_many_exports_a_bundle_that_sum_verify_many_accepts() {
     let _ = std::fs::remove_file(&proof_path);
     assert_eq!(bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("is not in the CSV"));
+}
+
+#[test]
+fn sum_absent_many_exports_a_bundle_that_sum_verify_absent_many_accepts() {
+    let csv = write_balances("zk-merkle-cli-sum-absent-many.csv");
+    let proof_path = std::env::temp_dir().join("zk-merkle-cli-sum-absent-many.txt");
+    let first = to_hex32(&[9u8; 32]);
+    let second = to_hex32(&[0u8; 32]);
+
+    let out = merkle()
+        .args(["sum-absent-many", csv.to_str().unwrap()])
+        .args(["--account", &first, "--account", &second])
+        .output()
+        .expect("run merkle");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::write(&proof_path, &out.stdout).expect("write proof");
+    let printed = String::from_utf8(out.stdout.clone()).unwrap();
+    assert!(printed.starts_with("kind=absent-multi\ncount=2\n"));
+    assert!(printed.contains(&format!("0.account={first}\n")));
+    assert!(printed.contains(&format!("1.account={second}\n")));
+
+    let root = balances_root();
+    let ok = merkle()
+        .args(["sum-verify-absent-many", proof_path.to_str().unwrap()])
+        .args(["--root", &root, "--sum", "1500", "--count", "5"])
+        .output()
+        .expect("run merkle");
+    assert!(
+        ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(ok.stdout).unwrap(),
+        format!("ok\ncount=2\naccount={first}\nabsent\naccount={second}\nabsent\n")
+    );
+
+    let present = to_hex32(&[2u8; 32]);
+    let bad = merkle()
+        .args(["sum-absent-many", csv.to_str().unwrap()])
+        .args(["--account", &first, "--account", &present])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&csv);
+    let _ = std::fs::remove_file(&proof_path);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("use sum-prove"));
 }
 
 /// Root and total that `sum-build` prints for `write_balances` (sum 1500).
