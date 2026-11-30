@@ -66,6 +66,19 @@ pub enum Command {
         /// When set, also bind every path to this leaf count.
         count: Option<usize>,
     },
+    /// Export independent absence proofs for several missing accounts.
+    SumAbsentMany {
+        path: String,
+        accounts: Vec<[u8; 32]>,
+    },
+    /// Check an exported absence bundle against a published root and total.
+    SumVerifyAbsentMany {
+        path: String,
+        root: [u8; 32],
+        sum: u128,
+        /// When set, also bind neighbour paths to this leaf count.
+        count: Option<usize>,
+    },
     /// Compare a published root and total with a liabilities snapshot CSV.
     Solvency {
         path: String,
@@ -215,6 +228,8 @@ pub fn usage() -> &'static str {
         "    merkle sum-verify-absent <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-prove-many <csv-file> --account <hex> [--account <hex>]...\n",
         "    merkle sum-verify-many <proof-file> --root <hex> --sum <total> [--count <n>]\n",
+        "    merkle sum-absent-many <csv-file> --account <hex> [--account <hex>]...\n",
+        "    merkle sum-verify-absent-many <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle solvency <csv-file> --root <hex> --sum <total> [--reserves <amount>]\n",
         "    merkle help\n\n",
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
@@ -223,6 +238,7 @@ pub fn usage() -> &'static str {
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
         "sum-prove-many prints independent proofs for several accounts; sum-verify-many checks that bundle against one root.\n",
+        "sum-absent-many prints independent absence proofs for several missing ids; sum-verify-absent-many checks that bundle against one root.\n",
         "solvency rebuilds the tree from your own liabilities CSV and compares it with the published root and sum."
     )
 }
@@ -250,6 +266,8 @@ where
         "sum-verify-absent" => parse_sum_verify_absent(args),
         "sum-prove-many" => parse_sum_prove_many(args),
         "sum-verify-many" => parse_sum_verify_many(args),
+        "sum-absent-many" => parse_sum_absent_many(args),
+        "sum-verify-absent-many" => parse_sum_verify_absent_many(args),
         "solvency" => parse_solvency(args),
         other => Err(CliError::UnknownCommand(String::from(other))),
     }
@@ -636,6 +654,83 @@ where
     })
 }
 
+fn parse_sum_absent_many<I, S>(args: I) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut path = None;
+    let mut accounts = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let arg = arg.as_ref();
+        if arg == "-h" || arg == "--help" {
+            return Ok(Command::Help);
+        }
+        if arg == "--account" {
+            let value = args.next().ok_or(CliError::MissingValue("--account"))?;
+            accounts.push(crate::try_from_hex32(value.as_ref()).map_err(CliError::Hex)?);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--account=") {
+            accounts.push(crate::try_from_hex32(value).map_err(CliError::Hex)?);
+            continue;
+        }
+        if arg == "--file" {
+            let value = args.next().ok_or(CliError::MissingValue("--file"))?;
+            path = Some(String::from(value.as_ref()));
+            continue;
+        }
+        if arg.starts_with('-') {
+            return Err(CliError::UnknownFlag(String::from(arg)));
+        }
+        if path.is_some() {
+            return Err(CliError::Usage(format!(
+                "unexpected argument {arg:?}; sum-absent-many takes one file"
+            )));
+        }
+        path = Some(String::from(arg));
+    }
+    let path = path.ok_or(CliError::MissingValue("<file>"))?;
+    if accounts.is_empty() {
+        return Err(CliError::MissingValue("--account"));
+    }
+    Ok(Command::SumAbsentMany { path, accounts })
+}
+
+fn parse_sum_verify_absent_many<I, S>(args: I) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let (path, values) = match parse_file_and_flags(
+        args,
+        "sum-verify-absent-many",
+        &["--root", "--sum", "--count"],
+    )? {
+        None => return Ok(Command::Help),
+        Some(parsed) => parsed,
+    };
+    let root = parse_root(
+        values[0]
+            .as_deref()
+            .ok_or(CliError::MissingValue("--root"))?,
+    )?;
+    let raw_sum = values[1]
+        .as_deref()
+        .ok_or(CliError::MissingValue("--sum"))?;
+    let sum = raw_sum
+        .parse::<u128>()
+        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
+    let count = values[2].as_deref().map(parse_count).transpose()?;
+    Ok(Command::SumVerifyAbsentMany {
+        path,
+        root,
+        sum,
+        count,
+    })
+}
+
 fn parse_amount(raw: &str) -> Result<u128, CliError> {
     raw.parse::<u128>()
         .map_err(|_| CliError::InvalidSum(String::from(raw)))
@@ -713,6 +808,13 @@ pub fn run(command: Command) -> Result<String, CliError> {
             sum,
             count,
         } => run_sum_verify_many(&path, root, sum, count),
+        Command::SumAbsentMany { path, accounts } => run_sum_absent_many(&path, &accounts),
+        Command::SumVerifyAbsentMany {
+            path,
+            root,
+            sum,
+            count,
+        } => run_sum_verify_absent_many(&path, root, sum, count),
         Command::Solvency {
             path,
             root,
@@ -969,6 +1071,71 @@ fn run_sum_verify_many(
                 "account={}\namount={}\n",
                 crate::to_hex32(&item.leaf.account_id),
                 item.leaf.amount
+            ));
+        }
+        Ok(out)
+    }
+}
+
+fn run_sum_absent_many(path: &str, accounts: &[[u8; 32]]) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = (path, accounts);
+        Err(needs_merkle_sum("sum-absent-many"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        use crate::sum::{parse_sum_csv, sum_absent_multi_to_text, MerkleSumTree};
+
+        let leaves = parse_sum_csv(&read_file(path)?).map_err(CliError::SumCsv)?;
+        let tree = MerkleSumTree::from_leaves(leaves).map_err(CliError::SumOverflow)?;
+        for account in accounts {
+            if tree.position(account).is_some() {
+                return Err(CliError::AccountPresent(crate::to_hex32(account)));
+            }
+        }
+        let multi = tree
+            .prove_absent_many(accounts.iter().copied())
+            .ok_or_else(|| {
+                CliError::Usage(String::from(
+                    "absence proofs need a non-empty, strictly sorted CSV",
+                ))
+            })?;
+        Ok(sum_absent_multi_to_text(&multi))
+    }
+}
+
+fn run_sum_verify_absent_many(
+    path: &str,
+    root: [u8; 32],
+    sum: u128,
+    count: Option<usize>,
+) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = (path, root, sum, count);
+        Err(needs_merkle_sum("sum-verify-absent-many"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        use crate::sum::{commit_sum_root, parse_sum_absent_multi_text, SumNode};
+
+        let proof =
+            parse_sum_absent_multi_text(&read_file(path)?).map_err(CliError::SumProofText)?;
+        let published = SumNode::new(root, sum);
+        if let Some(count) = count {
+            let commitment = commit_sum_root(&published, count as u64);
+            proof
+                .verify_committed(commitment, count)
+                .map_err(CliError::Absence)?;
+        } else {
+            proof.verify(&published).map_err(CliError::Absence)?;
+        }
+        let mut out = format!("ok\ncount={}\n", proof.len());
+        for item in &proof.items {
+            out.push_str(&format!(
+                "account={}\nabsent\n",
+                crate::to_hex32(&item.query)
             ));
         }
         Ok(out)
@@ -1449,6 +1616,57 @@ mod tests {
                 count: None,
             }
         );
+        assert_eq!(
+            parse_args(args(&[
+                "sum-absent-many",
+                "b.csv",
+                "--account",
+                &id,
+                "--account",
+                &id_b
+            ]))
+            .unwrap(),
+            Command::SumAbsentMany {
+                path: String::from("b.csv"),
+                accounts: vec![[7u8; 32], [8u8; 32]],
+            }
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "sum-absent-many",
+                &format!("--account={id}"),
+                "b.csv",
+                &format!("--account={id_b}"),
+            ]))
+            .unwrap(),
+            Command::SumAbsentMany {
+                path: String::from("b.csv"),
+                accounts: vec![[7u8; 32], [8u8; 32]],
+            }
+        );
+        assert!(matches!(
+            parse_args(args(&["sum-absent-many", "b.csv"])).unwrap_err(),
+            CliError::MissingValue("--account")
+        ));
+        assert_eq!(
+            parse_args(args(&[
+                "sum-verify-absent-many",
+                "p.txt",
+                "--root",
+                &root,
+                "--sum",
+                "50",
+                "--count",
+                "3"
+            ]))
+            .unwrap(),
+            Command::SumVerifyAbsentMany {
+                path: String::from("p.txt"),
+                root: [8u8; 32],
+                sum: 50,
+                count: Some(3),
+            }
+        );
     }
 
     #[cfg(feature = "merkle_sum")]
@@ -1719,6 +1937,97 @@ mod tests {
         let _ = std::fs::remove_file(&proof_path);
     }
 
+    #[cfg(feature = "merkle_sum")]
+    #[test]
+    fn sum_absent_many_then_verify_absent_many_round_trips_through_files() {
+        let dir = std::env::temp_dir();
+        let csv = dir.join("zk-merkle-unit-sum-absent-many.csv");
+        let proof_path = dir.join("zk-merkle-unit-sum-absent-many.txt");
+        let (a, b, c) = (
+            to_hex32(&[1u8; 32]),
+            to_hex32(&[2u8; 32]),
+            to_hex32(&[3u8; 32]),
+        );
+        std::fs::write(&csv, format!("account_id,amount\n{a},40\n{b},2\n{c},8\n")).unwrap();
+        let below = to_hex32(&[0u8; 32]);
+        let mid = to_hex32(&[4u8; 32]);
+
+        let built = run_from_args(args(&["sum-build", csv.to_str().unwrap()])).unwrap();
+        let root = built
+            .lines()
+            .next()
+            .unwrap()
+            .trim_start_matches("root=")
+            .to_string();
+        let proof = run_from_args(args(&[
+            "sum-absent-many",
+            csv.to_str().unwrap(),
+            "--account",
+            &mid,
+            "--account",
+            &below,
+        ]))
+        .unwrap();
+        assert!(proof.starts_with("kind=absent-multi\ncount=2\n"));
+        assert!(proof.contains(&format!("0.account={mid}\n")));
+        assert!(proof.contains(&format!("1.account={below}\n")));
+        std::fs::write(&proof_path, &proof).unwrap();
+
+        let p = proof_path.to_str().unwrap();
+        let ok = run_from_args(args(&[
+            "sum-verify-absent-many",
+            p,
+            "--root",
+            &root,
+            "--sum",
+            "50",
+        ]))
+        .unwrap();
+        assert_eq!(
+            ok,
+            format!("ok\ncount=2\naccount={mid}\nabsent\naccount={below}\nabsent\n")
+        );
+
+        let ok_count = run_from_args(args(&[
+            "sum-verify-absent-many",
+            p,
+            "--root",
+            &root,
+            "--sum",
+            "50",
+            "--count",
+            "3",
+        ]))
+        .unwrap();
+        assert_eq!(ok_count, ok);
+        let err = run_from_args(args(&[
+            "sum-verify-absent-many",
+            p,
+            "--root",
+            &root,
+            "--sum",
+            "50",
+            "--count",
+            "4",
+        ]))
+        .unwrap_err();
+        assert!(matches!(err, CliError::Absence(_)));
+
+        let err = run_from_args(args(&[
+            "sum-absent-many",
+            csv.to_str().unwrap(),
+            "--account",
+            &mid,
+            "--account",
+            &b,
+        ]))
+        .unwrap_err();
+        assert_eq!(err, CliError::AccountPresent(b));
+
+        let _ = std::fs::remove_file(&csv);
+        let _ = std::fs::remove_file(&proof_path);
+    }
+
     #[cfg(not(feature = "merkle_sum"))]
     #[test]
     fn sum_prove_and_verify_explain_the_feature() {
@@ -1744,6 +2053,18 @@ mod tests {
         assert!(err.to_string().contains("merkle_sum"));
         let err = run_from_args(args(&[
             "sum-verify-many",
+            "p.txt",
+            "--root",
+            &id,
+            "--sum",
+            "1",
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("merkle_sum"));
+        let err = run_from_args(args(&["sum-absent-many", "x.csv", "--account", &id])).unwrap_err();
+        assert!(err.to_string().contains("merkle_sum"));
+        let err = run_from_args(args(&[
+            "sum-verify-absent-many",
             "p.txt",
             "--root",
             &id,
