@@ -83,3 +83,14 @@ A bundle of independent inclusion proofs against the same published root
 
 51. [x] Add `prove_many` that bundles independent sum-tree inclusion proofs for several accounts
 52. [x] Verify the bundle against the same committed root, and export/import it as text plus a CLI
+
+## Phase 6: Batch sum absence proofs
+
+An auditor checking that several account ids are missing should not
+run one absence proof at a time. A bundle of independent gap proofs
+against the same published root (and the same count wrap) is enough,
+without sharing neighbours yet.
+
+53. [x] Add `prove_absent_many` that bundles independent sum-tree absence proofs for several missing accounts (2026-11-30)
+54. [x] Verify the bundle against the same committed root, and export/import it as text plus a CLI (2026-11-30)
+

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-30
+
+- `prove_absent_many` bundles independent sum-tree absence proofs for several missing accounts, in the order they were asked for
+- The bundle checks every gap against the same published root and committed wrap, so one edited neighbour still fails
+- `merkle sum-absent-many` / `sum-verify-absent-many` export and check that file as `key=value` lines
+
 ## 2026-11-26
 
 - `prove_many` bundles independent sum-tree inclusion proofs for several accounts, in the order they were asked for
