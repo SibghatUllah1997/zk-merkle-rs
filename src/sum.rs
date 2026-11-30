@@ -2260,6 +2260,8 @@ mod tests {
         LEAF_PREFIX, NODE_PREFIX, POSEIDON_LEAF_PREFIX, POSEIDON_NODE_PREFIX, RESCUE_LEAF_PREFIX,
         RESCUE_NODE_PREFIX, ROOT_COMMIT_PREFIX,
     };
+    #[cfg(not(feature = "std"))]
+    use alloc::vec;
 
     fn leaf(id: u8, amount: u128) -> SumLeaf {
         SumLeaf::new([id; 32], amount)
