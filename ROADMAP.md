@@ -94,3 +94,12 @@ without sharing neighbours yet.
 53. [x] Add `prove_absent_many` that bundles independent sum-tree absence proofs for several missing accounts (2026-11-30)
 54. [x] Verify the bundle against the same committed root, and export/import it as text plus a CLI (2026-11-30)
 
+## Phase 7: Compact sum inclusion multiproofs
+
+Independent inclusion proofs repeat the same upper siblings. A compact
+proof stores each of those nodes once, then rebuilds the same published
+root (and the same count wrap). Odd last nodes are still promoted, not
+padded, so the shape stays the same as a single sum-tree proof.
+
+55. [x] Add `prove_compact` that shares siblings across several sum-tree inclusion proofs (2026-12-01)
+56. [x] Verify the compact proof against the same committed root, and export/import it as text plus a CLI (2026-12-01)
