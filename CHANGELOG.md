@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+
+- `prove_compact` builds a sum-tree inclusion multiproof that shares repeated upper siblings
+- The proof checks every leaf against the same published root and committed wrap, so one edited amount still fails
+- `merkle sum-prove-compact` / `sum-verify-compact` export and check that file as `key=value` lines
+
 ## 2026-11-30
 
 - `prove_absent_many` bundles independent sum-tree absence proofs for several missing accounts, in the order they were asked for
