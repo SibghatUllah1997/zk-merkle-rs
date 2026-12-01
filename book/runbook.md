@@ -5,6 +5,7 @@ The `merkle` binary is a small demo of the library. It needs the default
 `merkle build`, `merkle prove`, `merkle verify`, and with `merkle_sum`,
 `merkle sum-build`, `merkle sum-prove`, `merkle sum-verify`,
 `merkle sum-prove-many`, `merkle sum-verify-many`,
+`merkle sum-prove-compact`, `merkle sum-verify-compact`,
 `merkle sum-absent`, `merkle sum-verify-absent`, and `merkle solvency`.
 
 ```bash
@@ -114,6 +115,27 @@ cargo run --features merkle_sum --bin merkle -- sum-verify-many multi.txt --root
 
 Prints `ok` with `count` and each account/amount, or exits 1 if any path
 fails. `--count` checks every item against the committed wrap.
+
+
+## Export a compact proof that shares siblings
+
+Independent proofs repeat the same upper siblings. A compact proof stores
+each of those nodes once.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-prove-compact balances.csv --account <id-hex> --account <id-hex>
+```
+
+Prints `kind=sum-compact` with sorted unique accounts and a shared sibling
+list. Redirect that to a file. An unknown id exits 1.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-verify-compact compact.txt --root <hex> --sum <total>
+cargo run --features merkle_sum --bin merkle -- sum-verify-compact compact.txt --root <hex> --sum <total> --count <n>
+```
+
+Prints `ok` with `count`, `siblings`, and each account, or exits 1 if the
+path fails. `--count` checks the committed wrap.
 
 ## Prove an account id is missing
 
