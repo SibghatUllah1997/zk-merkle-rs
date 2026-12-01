@@ -206,6 +206,8 @@ fn help_mentions_sum_prove_and_verify() {
     assert!(text.contains("merkle sum-verify-many"));
     assert!(text.contains("merkle sum-absent-many"));
     assert!(text.contains("merkle sum-verify-absent-many"));
+    assert!(text.contains("merkle sum-prove-compact"));
+    assert!(text.contains("merkle sum-verify-compact"));
 }
 
 #[test]
@@ -455,4 +457,59 @@ fn solvency_flags_unsorted_unique_accounts() {
     assert!(err.contains("total=match"));
     assert!(err.contains("duplicates=0"));
     assert!(err.contains("sorted=no"));
+}
+
+#[test]
+fn sum_prove_compact_exports_a_proof_that_sum_verify_compact_accepts() {
+    let csv = write_balances("zk-merkle-cli-sum-prove-compact.csv");
+    let proof_path = std::env::temp_dir().join("zk-merkle-cli-sum-prove-compact.txt");
+    let first = to_hex32(&[5u8; 32]);
+    let second = to_hex32(&[1u8; 32]);
+
+    let out = merkle()
+        .args(["sum-prove-compact", csv.to_str().unwrap()])
+        .args(["--account", &first, "--account", &second])
+        .output()
+        .expect("run merkle");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout.clone()).unwrap();
+    assert!(printed.contains("kind=sum-compact"));
+    std::fs::write(&proof_path, &out.stdout).expect("write proof");
+
+    let tree =
+        MerkleSumTree::from_leaves((1u8..=5).map(|i| SumLeaf::new([i; 32], u128::from(i) * 100)))
+            .unwrap();
+    let (hash, total) = tree.root().unwrap();
+    let root = to_hex32(&hash);
+
+    let ok = merkle()
+        .args(["sum-verify-compact", proof_path.to_str().unwrap()])
+        .args(["--root", &root, "--sum", &total.to_string(), "--count", "5"])
+        .output()
+        .expect("run merkle");
+    assert!(
+        ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let verified = String::from_utf8(ok.stdout).unwrap();
+    assert!(verified.starts_with("ok\n"));
+    assert!(verified.contains(&first));
+    assert!(verified.contains(&second));
+    assert!(verified.contains("siblings="));
+
+    let missing = to_hex32(&[9u8; 32]);
+    let bad = merkle()
+        .args(["sum-prove-compact", csv.to_str().unwrap()])
+        .args(["--account", &first, "--account", &missing])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&csv);
+    let _ = std::fs::remove_file(&proof_path);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("is not in the CSV"));
 }
