@@ -708,6 +708,12 @@ pub enum SumProofError {
     /// The rebuilt `(hash, total, leaf_count)` wrap does not match the
     /// published commitment.
     CommitmentMismatch,
+    /// A compact multiproof ran out of sibling nodes before the root.
+    MissingSibling,
+    /// A compact multiproof had leftover sibling nodes after the root.
+    ExtraSiblings,
+    /// A compact multiproof's indices, leaves, or leaf count are inconsistent.
+    CompactShape,
 }
 
 impl core::fmt::Display for SumProofError {
@@ -736,6 +742,15 @@ impl core::fmt::Display for SumProofError {
             }
             SumProofError::CommitmentMismatch => {
                 write!(f, "rebuilt root does not match the committed sum root")
+            }
+            SumProofError::MissingSibling => {
+                write!(f, "compact proof ran out of sibling nodes")
+            }
+            SumProofError::ExtraSiblings => {
+                write!(f, "compact proof has leftover sibling nodes")
+            }
+            SumProofError::CompactShape => {
+                write!(f, "compact proof indices and leaves do not match")
             }
         }
     }
@@ -2252,6 +2267,8 @@ impl MerkleSumTree {
             .position(|leaf| &leaf.account_id == account_id)
     }
 }
+
+include!("sum_compact.rs");
 
 #[cfg(test)]
 mod tests {
