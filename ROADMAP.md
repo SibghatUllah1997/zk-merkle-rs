@@ -103,3 +103,14 @@ padded, so the shape stays the same as a single sum-tree proof.
 
 55. [x] Add `prove_compact` that shares siblings across several sum-tree inclusion proofs (2026-12-01)
 56. [x] Verify the compact proof against the same committed root, and export/import it as text plus a CLI (2026-12-01)
+
+## Phase 8: Compact sum absence multiproofs
+
+Independent absence proofs repeat the same upper siblings when the missing
+ids sit close together. A compact absence proof stores one compact
+inclusion proof for every neighbour leaf, then checks each query against
+adjacent neighbours. The tree must still be strictly sorted, and the same
+published root (and count wrap) is checked.
+
+57. [x] Add `prove_absent_compact` that shares neighbour siblings across several missing sum-tree accounts (2026-12-02)
+58. [x] Verify the compact absence proof against the same committed root, and export/import it as text plus a CLI (2026-12-02)

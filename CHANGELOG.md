@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-02
+
+- `prove_absent_compact` builds one absence proof for several missing sum-tree accounts that shares the neighbour siblings independent gap proofs repeat
+- The proof checks the neighbours against the published root and committed wrap, then that each query sits between consecutive leaves or beyond the first or last one
+- `merkle sum-absent-compact` / `sum-verify-absent-compact` export and check that file as `key=value` lines
+
 ## 2026-12-01
 
 - `prove_compact` builds a sum-tree inclusion multiproof that shares repeated upper siblings
