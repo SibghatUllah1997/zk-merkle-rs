@@ -142,7 +142,8 @@ pub use sum::{
     parse_sum_csv, parse_sum_multi_text, parse_sum_proof_text, sum_absent_multi_to_text,
     sum_absent_to_text, sum_compact_to_text, sum_multi_to_text, sum_proof_to_text, AbsenceError,
     AccountId, MerkleSumTree, SumAbsenceNeighbor, SumAbsenceProof, SumAbsentMultiProof,
-    SumBuildError, SumCompactMultiProof, SumCsvError, SumInclusionProof, SumLeaf, SumMultiItem,
-    SumMultiProof, SumNode, SumOverflow, SumProofError, SumProofStep, SumProofTextError,
+    SumBuildError, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError, SumInclusionProof,
+    SumLeaf, SumMultiItem, SumMultiProof, SumNode, SumOverflow, SumProofError, SumProofStep,
+    SumProofTextError,
 };
 pub use tree::{LeafInfo, MerkleRoot, MerkleTree};
