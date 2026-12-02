@@ -408,4 +408,47 @@ proptest! {
             Err(AbsenceError::NotAdjacent { left: 0, right: 2 })
         );
     }
+
+    #[test]
+    fn a_compact_absence_proof_agrees_with_independent_ones(
+        leaves in distinct_sorted_leaves(),
+        queries in prop::collection::vec(any::<[u8; 32]>(), 0..=6),
+    ) {
+        let tree = MerkleSumTree::from_sorted_leaves(leaves.clone()).expect("sorted");
+        let root = tree.root_node().expect("non-empty");
+        let any_present = queries
+            .iter()
+            .any(|query| leaves.iter().any(|leaf| &leaf.account_id == query));
+        let compact = tree.prove_absent_compact(queries.iter().copied());
+        if any_present {
+            prop_assert!(compact.is_none());
+        } else {
+            let compact = compact.expect("every query is missing");
+            prop_assert_eq!(&compact.queries, &queries);
+            prop_assert_eq!(compact.verify(&root), Ok(()));
+            let commitment = tree.committed_root().expect("non-empty");
+            let n = leaves.len();
+            prop_assert_eq!(compact.verify_committed(commitment, n), Ok(()));
+            if !queries.is_empty() {
+                prop_assert!(compact.verify_committed(commitment, n + 1).is_err());
+                let naive = tree
+                    .prove_absent_many(queries.iter().copied())
+                    .expect("missing");
+                prop_assert_eq!(naive.verify(&root), Ok(()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_compact_absence_proof_fails_when_a_neighbour_amount_is_edited(
+        leaves in distinct_sorted_leaves(),
+        query in any::<[u8; 32]>(),
+    ) {
+        prop_assume!(!leaves.iter().any(|leaf| leaf.account_id == query));
+        let tree = MerkleSumTree::from_sorted_leaves(leaves).expect("sorted");
+        let root = tree.root_node().expect("non-empty");
+        let mut proof = tree.prove_absent_compact([query]).expect("missing");
+        proof.compact.leaves[0].amount += 1;
+        prop_assert!(proof.verify(&root).is_err());
+    }
 }
