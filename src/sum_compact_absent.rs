@@ -196,3 +196,60 @@ impl MerkleSumTree {
         })
     }
 }
+
+/// Export a compact absence proof as `key=value` lines.
+///
+/// The neighbour leaves and siblings use the same lines as
+/// [`sum_compact_to_text`]; each missing id follows as `query=<hex>`.
+pub fn sum_compact_absent_to_text(proof: &SumCompactAbsentProof) -> String {
+    let body = sum_compact_to_text(&proof.compact);
+    let mut out = body.replacen("kind=sum-compact\n", "kind=sum-compact-absent\n", 1);
+    for query in &proof.queries {
+        out.push_str(&format!("query={}\n", to_hex32(query)));
+    }
+    out
+}
+
+/// Parse text written by [`sum_compact_absent_to_text`].
+///
+/// Blank lines and `#` comments are skipped. Unknown keys are rejected, and
+/// a plain `kind=sum-compact` file is refused so the two formats cannot be
+/// mixed up. Parsing does not verify; call [`SumCompactAbsentProof::verify`]
+/// afterwards.
+pub fn parse_sum_compact_absent_text(
+    text: &str,
+) -> Result<SumCompactAbsentProof, SumProofTextError> {
+    let mut queries = Vec::new();
+    let mut rest = String::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let bad = |message: String| SumProofTextError::BadLine {
+            line: idx + 1,
+            message,
+        };
+        if let Some((key, value)) = line.split_once('=') {
+            match key.trim() {
+                "query" => {
+                    queries.push(try_from_hex32(value.trim()).map_err(|err| bad(err.to_string()))?);
+                    rest.push('\n');
+                    continue;
+                }
+                "kind" => {
+                    if value.trim() != "sum-compact-absent" {
+                        return Err(bad(format!(
+                            "expected kind=sum-compact-absent, got {:?}",
+                            value.trim()
+                        )));
+                    }
+                    rest.push_str("kind=sum-compact\n");
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        rest.push_str(line);
+        rest.push('\n');
+    }
+    let compact = parse_sum_compact_text(&rest)?;
+    Ok(SumCompactAbsentProof { queries, compact })
+}

@@ -1,6 +1,9 @@
 //! Compact absence proofs share neighbour siblings across missing ids.
 
-use merkle_tree::sum::{AbsenceError, MerkleSumTree, SumCompactAbsentProof, SumLeaf};
+use merkle_tree::sum::{
+    parse_sum_compact_absent_text, sum_compact_absent_to_text, sum_compact_to_text, AbsenceError,
+    MerkleSumTree, SumCompactAbsentProof, SumLeaf, SumProofTextError,
+};
 
 /// Leaves with ids 2, 4, 6, ... so every odd id is a gap.
 fn even_tree(n: usize) -> MerkleSumTree {
@@ -178,4 +181,74 @@ fn works_for_every_tree_size_up_to_nineteen() {
             "size {n} committed"
         );
     }
+}
+
+#[test]
+fn text_round_trips_and_still_verifies() {
+    let tree = even_tree(9);
+    let proof = tree
+        .prove_absent_compact([id(1), id(7), id(9), id(30)])
+        .expect("missing");
+    let text = sum_compact_absent_to_text(&proof);
+    assert!(text.starts_with("kind=sum-compact-absent\n"));
+    assert_eq!(text.matches("query=").count(), 4);
+    let parsed = parse_sum_compact_absent_text(&text).expect("parses");
+    assert_eq!(parsed, proof);
+    assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+}
+
+#[test]
+fn text_for_an_empty_proof_round_trips() {
+    let tree = even_tree(3);
+    let proof = tree
+        .prove_absent_compact(core::iter::empty())
+        .expect("empty request");
+    let parsed =
+        parse_sum_compact_absent_text(&sum_compact_absent_to_text(&proof)).expect("parses");
+    assert_eq!(parsed, proof);
+}
+
+#[test]
+fn text_skips_comments_and_blank_lines() {
+    let tree = even_tree(4);
+    let proof = tree.prove_absent_compact([id(3)]).expect("missing");
+    let text = format!("# exported\n\n{}\n", sum_compact_absent_to_text(&proof));
+    assert_eq!(parse_sum_compact_absent_text(&text).expect("parses"), proof);
+}
+
+#[test]
+fn text_refuses_the_plain_compact_kind() {
+    let tree = even_tree(4);
+    let plain = sum_compact_to_text(&tree.prove_compact([0, 1]).expect("in range"));
+    assert!(matches!(
+        parse_sum_compact_absent_text(&plain),
+        Err(SumProofTextError::BadLine { line: 1, .. })
+    ));
+}
+
+#[test]
+fn text_rejects_bad_queries_and_missing_kind() {
+    let tree = even_tree(4);
+    let proof = tree.prove_absent_compact([id(3)]).expect("missing");
+    let text = sum_compact_absent_to_text(&proof);
+    let bad_query = text.replace(&format!("query={}", "00".repeat(31) + "03"), "query=zz");
+    assert!(matches!(
+        parse_sum_compact_absent_text(&bad_query),
+        Err(SumProofTextError::BadLine { .. })
+    ));
+    let no_kind = text.replacen("kind=sum-compact-absent\n", "", 1);
+    assert!(matches!(
+        parse_sum_compact_absent_text(&no_kind),
+        Err(SumProofTextError::Missing("kind"))
+    ));
+}
+
+#[test]
+fn edited_text_fails_verification_not_parsing() {
+    let tree = even_tree(6);
+    let proof = tree.prove_absent_compact([id(5)]).expect("missing");
+    let text = sum_compact_absent_to_text(&proof);
+    let edited = text.replacen("0.amount=20", "0.amount=21", 1);
+    let parsed = parse_sum_compact_absent_text(&edited).expect("still parses");
+    assert!(parsed.verify(&tree.root_node().unwrap()).is_err());
 }
