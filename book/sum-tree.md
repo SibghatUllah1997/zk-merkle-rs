@@ -183,6 +183,15 @@ root and total, and `--count` checks neighbour paths against
 `commit_sum_root`. The CSV must already be strictly sorted. The `wasm`
 feature exposes the same check as `verifySumAbsent`.
 
+To prove several ids missing at once, `prove_absent_compact` collects the
+neighbour leaf of every gap into one `SumCompactMultiProof`, so siblings that
+independent gap proofs would repeat are stored once. `verify` checks that
+compact proof against the root, then for each query that its neighbours sit at
+consecutive leaf indices (or that an end gap starts at leaf 0 or ends at the
+last leaf) and strictly bound it. `sum_compact_absent_to_text` and
+`parse_sum_compact_absent_text` write and read it as `kind=sum-compact-absent`
+with one `query=` line per missing id.
+
 An absence proof only shows that one id is missing from *this* tree. It
 does not show that every real customer was listed; see
 [Threat model](threat-model.md).

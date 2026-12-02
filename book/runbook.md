@@ -6,7 +6,9 @@ The `merkle` binary is a small demo of the library. It needs the default
 `merkle sum-build`, `merkle sum-prove`, `merkle sum-verify`,
 `merkle sum-prove-many`, `merkle sum-verify-many`,
 `merkle sum-prove-compact`, `merkle sum-verify-compact`,
-`merkle sum-absent`, `merkle sum-verify-absent`, and `merkle solvency`.
+`merkle sum-absent`, `merkle sum-verify-absent`,
+`merkle sum-absent-compact`, `merkle sum-verify-absent-compact`, and
+`merkle solvency`.
 
 ```bash
 cargo run --bin merkle -- help
@@ -156,6 +158,27 @@ cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --r
 Prints `ok` with the query account, or exits 1 if the neighbours do not
 bound the query, fail inclusion, or (with `--count`) claim a different
 tree size.
+
+## Prove several ids are missing with shared neighbours
+
+Independent absence proofs repeat the same upper siblings when the missing
+ids sit close together. A compact absence proof carries one compact
+inclusion proof for all the neighbour leaves instead.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-absent-compact balances.csv --account <id-hex> --account <id-hex> > absent-compact.txt
+cargo run --features merkle_sum --bin merkle -- sum-verify-absent-compact absent-compact.txt --root <hex> --sum <total>
+cargo run --features merkle_sum --bin merkle -- sum-verify-absent-compact absent-compact.txt --root <hex> --sum <total> --count <n>
+```
+
+The CSV must be strictly sorted, and a present id exits 1. The file starts
+with `kind=sum-compact-absent`, lists the neighbour leaves and shared
+siblings, and ends with one `query=<hex>` line per missing id, in the order
+the flags were given. Verification prints `ok` with `count`, `neighbors`,
+`siblings`, and each missing account, or exits 1 if a neighbour fails
+inclusion, two neighbours around a query are not consecutive leaves, an end
+gap skips the first or last leaf, or (with `--count`) the proof claims a
+different tree size.
 
 ## Solvency check against your own snapshot
 
