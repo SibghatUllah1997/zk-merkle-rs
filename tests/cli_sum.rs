@@ -513,3 +513,99 @@ fn sum_prove_compact_exports_a_proof_that_sum_verify_compact_accepts() {
     assert_eq!(bad.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("is not in the CSV"));
 }
+
+fn write_even_csv(name: &str, n: u8) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(name);
+    let mut text = String::from("account_id,amount\n");
+    for i in 1..=n {
+        let mut id = [0u8; 32];
+        id[31] = i * 2;
+        text.push_str(&format!("{},{}\n", to_hex32(&id), u128::from(i) * 100));
+    }
+    std::fs::write(&path, text).expect("write csv");
+    path
+}
+
+fn odd_id(byte: u8) -> String {
+    let mut id = [0u8; 32];
+    id[31] = byte;
+    to_hex32(&id)
+}
+
+#[test]
+fn sum_absent_compact_exports_a_proof_that_sum_verify_absent_compact_accepts() {
+    let csv = write_even_csv("zk-merkle-cli-absent-compact.csv", 8);
+    let proof_path = std::env::temp_dir().join("zk-merkle-cli-absent-compact.txt");
+    let (low, mid, high) = (odd_id(1), odd_id(7), odd_id(99));
+
+    let out = merkle()
+        .args(["sum-absent-compact", csv.to_str().unwrap()])
+        .args(["--account", &mid, "--account", &low, "--account", &high])
+        .output()
+        .expect("run merkle");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout.clone()).unwrap();
+    assert!(printed.starts_with("kind=sum-compact-absent\n"));
+    assert!(printed.contains(&format!("query={mid}\n")));
+    std::fs::write(&proof_path, &out.stdout).expect("write proof");
+
+    let leaves: Vec<SumLeaf> = (1u8..=8)
+        .map(|i| {
+            let mut id = [0u8; 32];
+            id[31] = i * 2;
+            SumLeaf::new(id, u128::from(i) * 100)
+        })
+        .collect();
+    let tree = MerkleSumTree::from_sorted_leaves(leaves).unwrap();
+    let (hash, total) = tree.root().unwrap();
+    let root = to_hex32(&hash);
+
+    let ok = merkle()
+        .args(["sum-verify-absent-compact", proof_path.to_str().unwrap()])
+        .args(["--root", &root, "--sum", &total.to_string(), "--count", "8"])
+        .output()
+        .expect("run merkle");
+    assert!(
+        ok.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let verified = String::from_utf8(ok.stdout).unwrap();
+    assert!(verified.starts_with("ok\ncount=3\n"));
+    assert!(verified.contains(&format!("account={mid}\nabsent\n")));
+
+    let wrong_count = merkle()
+        .args(["sum-verify-absent-compact", proof_path.to_str().unwrap()])
+        .args(["--root", &root, "--sum", &total.to_string(), "--count", "9"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(wrong_count.status.code(), Some(1));
+
+    let wrong_sum = merkle()
+        .args(["sum-verify-absent-compact", proof_path.to_str().unwrap()])
+        .args(["--root", &root, "--sum", "1"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(wrong_sum.status.code(), Some(1));
+
+    let _ = std::fs::remove_file(&csv);
+    let _ = std::fs::remove_file(&proof_path);
+}
+
+#[test]
+fn sum_absent_compact_refuses_a_present_account() {
+    let csv = write_even_csv("zk-merkle-cli-absent-compact-present.csv", 4);
+    let present = odd_id(4);
+    let out = merkle()
+        .args(["sum-absent-compact", csv.to_str().unwrap()])
+        .args(["--account", &odd_id(3), "--account", &present])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&csv);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains(&present));
+}
