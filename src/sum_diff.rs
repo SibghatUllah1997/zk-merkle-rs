@@ -1,0 +1,198 @@
+/// One account whose balance differs between two snapshots.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SumAmountChange {
+    /// Account whose balance moved.
+    pub account_id: AccountId,
+    /// Balance in the earlier snapshot.
+    pub before: u128,
+    /// Balance in the later snapshot.
+    pub after: u128,
+}
+
+/// Net movement of the published liability total between two snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SumNetChange {
+    /// Both snapshots add up to the same total.
+    Unchanged,
+    /// The later total is larger by this much.
+    Increase(u128),
+    /// The later total is smaller by this much.
+    Decrease(u128),
+}
+
+/// Why two sets of sum leaves could not be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SumDiffError {
+    /// The earlier snapshot lists this account id more than once.
+    DuplicateBefore(AccountId),
+    /// The later snapshot lists this account id more than once.
+    DuplicateAfter(AccountId),
+    /// A snapshot total overflowed `u128`.
+    Overflow(SumOverflow),
+}
+
+impl core::fmt::Display for SumDiffError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SumDiffError::DuplicateBefore(id) => {
+                write!(f, "earlier snapshot repeats account {}", to_hex32(id))
+            }
+            SumDiffError::DuplicateAfter(id) => {
+                write!(f, "later snapshot repeats account {}", to_hex32(id))
+            }
+            SumDiffError::Overflow(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for SumDiffError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            SumDiffError::Overflow(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<SumOverflow> for SumDiffError {
+    fn from(err: SumOverflow) -> Self {
+        SumDiffError::Overflow(err)
+    }
+}
+
+/// What changed between two proof-of-reserves snapshots.
+///
+/// Every list is sorted by account id, so the same pair of snapshots always
+/// gives the same diff no matter what order the leaves were listed in.
+///
+/// ```
+/// use merkle_tree::sum::{diff_sum_leaves, SumLeaf, SumNetChange};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([2u8; 32], 25), SumLeaf::new([3u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(diff.removed.len(), 1);
+/// assert_eq!(diff.added.len(), 1);
+/// assert_eq!(diff.changed[0].after, 25);
+/// assert_eq!(diff.net_change(), SumNetChange::Decrease(20));
+/// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SumDiff {
+    /// Accounts only in the later snapshot.
+    pub added: Vec<SumLeaf>,
+    /// Accounts only in the earlier snapshot.
+    pub removed: Vec<SumLeaf>,
+    /// Accounts in both snapshots with different balances.
+    pub changed: Vec<SumAmountChange>,
+    /// Accounts in both snapshots with the same balance.
+    pub unchanged: usize,
+    /// Liability total of the earlier snapshot.
+    pub total_before: u128,
+    /// Liability total of the later snapshot.
+    pub total_after: u128,
+}
+
+impl SumDiff {
+    /// True when the two snapshots hold the same accounts and balances.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+
+    /// Number of accounts that were added, removed or changed.
+    pub fn len(&self) -> usize {
+        self.added.len() + self.removed.len() + self.changed.len()
+    }
+
+    /// How far the published liability total moved.
+    pub fn net_change(&self) -> SumNetChange {
+        if self.total_after > self.total_before {
+            SumNetChange::Increase(self.total_after - self.total_before)
+        } else if self.total_after < self.total_before {
+            SumNetChange::Decrease(self.total_before - self.total_after)
+        } else {
+            SumNetChange::Unchanged
+        }
+    }
+}
+
+fn sorted_unique(
+    leaves: &[SumLeaf],
+    duplicate: fn(AccountId) -> SumDiffError,
+) -> Result<Vec<SumLeaf>, SumDiffError> {
+    let mut sorted = leaves.to_vec();
+    sorted.sort_by_key(|leaf| leaf.account_id);
+    for pair in sorted.windows(2) {
+        if pair[0].account_id == pair[1].account_id {
+            return Err(duplicate(pair[0].account_id));
+        }
+    }
+    Ok(sorted)
+}
+
+fn total_of(leaves: &[SumLeaf]) -> Result<u128, SumOverflow> {
+    let mut total = 0u128;
+    for leaf in leaves {
+        total = total.checked_add(leaf.amount).ok_or(SumOverflow {
+            left: total,
+            right: leaf.amount,
+        })?;
+    }
+    Ok(total)
+}
+
+/// Compare two snapshots of account balances.
+///
+/// Each snapshot may list its leaves in any order, but an account id may
+/// appear only once per snapshot. Totals use checked addition, like the tree
+/// itself.
+pub fn diff_sum_leaves(before: &[SumLeaf], after: &[SumLeaf]) -> Result<SumDiff, SumDiffError> {
+    let old = sorted_unique(before, SumDiffError::DuplicateBefore)?;
+    let new = sorted_unique(after, SumDiffError::DuplicateAfter)?;
+    let mut diff = SumDiff {
+        total_before: total_of(&old)?,
+        total_after: total_of(&new)?,
+        ..SumDiff::default()
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() && j < new.len() {
+        match old[i].account_id.cmp(&new[j].account_id) {
+            core::cmp::Ordering::Less => {
+                diff.removed.push(old[i]);
+                i += 1;
+            }
+            core::cmp::Ordering::Greater => {
+                diff.added.push(new[j]);
+                j += 1;
+            }
+            core::cmp::Ordering::Equal => {
+                if old[i].amount == new[j].amount {
+                    diff.unchanged += 1;
+                } else {
+                    diff.changed.push(SumAmountChange {
+                        account_id: old[i].account_id,
+                        before: old[i].amount,
+                        after: new[j].amount,
+                    });
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    diff.removed.extend_from_slice(&old[i..]);
+    diff.added.extend_from_slice(&new[j..]);
+    Ok(diff)
+}
+
+impl MerkleSumTree {
+    /// What changed from this tree's leaves to `later`'s leaves.
+    ///
+    /// Trees built with [`MerkleSumTree::from_leaves`] may hold repeated ids;
+    /// those are reported as [`SumDiffError`] rather than merged.
+    pub fn diff(&self, later: &MerkleSumTree) -> Result<SumDiff, SumDiffError> {
+        diff_sum_leaves(self.leaves(), later.leaves())
+    }
+}

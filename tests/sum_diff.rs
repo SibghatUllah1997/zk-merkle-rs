@@ -1,0 +1,108 @@
+//! Comparing two proof-of-reserves snapshots.
+
+use merkle_tree::sum::{
+    diff_sum_leaves, MerkleSumTree, SumAmountChange, SumDiffError, SumLeaf, SumNetChange,
+    SumOverflow,
+};
+
+fn id(byte: u8) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out[31] = byte;
+    out
+}
+
+fn leaf(byte: u8, amount: u128) -> SumLeaf {
+    SumLeaf::new(id(byte), amount)
+}
+
+#[test]
+fn identical_snapshots_have_an_empty_diff() {
+    let leaves = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert!(diff.is_empty());
+    assert_eq!(diff.len(), 0);
+    assert_eq!(diff.unchanged, 3);
+    assert_eq!(diff.total_before, 55);
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+}
+
+#[test]
+fn sorts_added_removed_and_changed_by_account_id() {
+    let before = [leaf(9, 1), leaf(1, 40), leaf(4, 7), leaf(2, 10)];
+    let after = [leaf(8, 3), leaf(2, 25), leaf(5, 6), leaf(4, 7)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.removed, vec![leaf(1, 40), leaf(9, 1)]);
+    assert_eq!(diff.added, vec![leaf(5, 6), leaf(8, 3)]);
+    assert_eq!(
+        diff.changed,
+        vec![SumAmountChange {
+            account_id: id(2),
+            before: 10,
+            after: 25
+        }]
+    );
+    assert_eq!(diff.unchanged, 1);
+    assert_eq!(diff.len(), 5);
+    assert_eq!((diff.total_before, diff.total_after), (58, 41));
+    assert_eq!(diff.net_change(), SumNetChange::Decrease(17));
+}
+
+#[test]
+fn listing_order_does_not_change_the_diff() {
+    let a = [leaf(1, 5), leaf(2, 6), leaf(3, 7)];
+    let b = [leaf(3, 9), leaf(4, 1)];
+    let forward = diff_sum_leaves(&a, &b).unwrap();
+    let reversed_a = [leaf(3, 7), leaf(2, 6), leaf(1, 5)];
+    let reversed_b = [leaf(4, 1), leaf(3, 9)];
+    assert_eq!(forward, diff_sum_leaves(&reversed_a, &reversed_b).unwrap());
+}
+
+#[test]
+fn an_empty_side_adds_or_removes_everything() {
+    let leaves = [leaf(1, 4), leaf(2, 6)];
+    let grown = diff_sum_leaves(&[], &leaves).unwrap();
+    assert_eq!(grown.added.len(), 2);
+    assert_eq!(grown.net_change(), SumNetChange::Increase(10));
+    let shrunk = diff_sum_leaves(&leaves, &[]).unwrap();
+    assert_eq!(shrunk.removed.len(), 2);
+    assert_eq!(shrunk.net_change(), SumNetChange::Decrease(10));
+}
+
+#[test]
+fn a_repeated_id_names_the_snapshot_it_came_from() {
+    let ok = [leaf(1, 1)];
+    let dup = [leaf(7, 1), leaf(7, 2)];
+    assert_eq!(
+        diff_sum_leaves(&dup, &ok),
+        Err(SumDiffError::DuplicateBefore(id(7)))
+    );
+    assert_eq!(
+        diff_sum_leaves(&ok, &dup),
+        Err(SumDiffError::DuplicateAfter(id(7)))
+    );
+}
+
+#[test]
+fn a_total_that_overflows_is_an_error_not_a_wrap() {
+    let huge = [leaf(1, u128::MAX), leaf(2, 1)];
+    let err = diff_sum_leaves(&huge, &[]).unwrap_err();
+    assert_eq!(
+        err,
+        SumDiffError::Overflow(SumOverflow {
+            left: u128::MAX,
+            right: 1
+        })
+    );
+    assert!(err.to_string().contains("overflows u128"));
+}
+
+#[test]
+fn trees_compare_through_their_leaves() {
+    let old = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(2, 10)]).unwrap();
+    let new = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(2, 12), leaf(3, 1)]).unwrap();
+    let diff = old.diff(&new).unwrap();
+    assert_eq!(diff.added, vec![leaf(3, 1)]);
+    assert_eq!(diff.changed.len(), 1);
+    assert_eq!(diff.net_change(), SumNetChange::Increase(3));
+    assert!(old.diff(&old).unwrap().is_empty());
+}

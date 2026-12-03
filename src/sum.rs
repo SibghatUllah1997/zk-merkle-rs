@@ -2270,6 +2270,7 @@ impl MerkleSumTree {
 
 include!("sum_compact.rs");
 include!("sum_compact_absent.rs");
+include!("sum_diff.rs");
 
 #[cfg(test)]
 mod tests {
