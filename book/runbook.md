@@ -7,8 +7,8 @@ The `merkle` binary is a small demo of the library. It needs the default
 `merkle sum-prove-many`, `merkle sum-verify-many`,
 `merkle sum-prove-compact`, `merkle sum-verify-compact`,
 `merkle sum-absent`, `merkle sum-verify-absent`,
-`merkle sum-absent-compact`, `merkle sum-verify-absent-compact`, and
-`merkle solvency`.
+`merkle sum-absent-compact`, `merkle sum-verify-absent-compact`,
+`merkle sum-diff`, and `merkle solvency`.
 
 ```bash
 cargo run --bin merkle -- help
@@ -179,6 +179,26 @@ the flags were given. Verification prints `ok` with `count`, `neighbors`,
 inclusion, two neighbours around a query are not consecutive leaves, an end
 gap skips the first or last leaf, or (with `--count`) the proof claims a
 different tree size.
+
+## Compare two liabilities snapshots
+
+Before you publish a new root, it helps to know what moved since the last
+one. `sum-diff` reads two `account_id,amount` CSVs and lists the accounts
+that were added, removed, or changed.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv
+```
+
+The output is `key=value` lines. The header is `kind=sum-diff`,
+`total_before`, `total_after`, and `unchanged` (accounts with the same
+amount in both). Then comes one line per account, in id order within each
+group: `added=<id>:<amount>`, `removed=<id>:<amount>`, and
+`changed=<id>:<before>:<after>`. The command does not build a tree or check
+sorting; it only compares balances by account id.
+
+It exits 1 if either file repeats an account id, since that would count one
+balance twice, or if a snapshot total overflows `u128`.
 
 ## Solvency check against your own snapshot
 
