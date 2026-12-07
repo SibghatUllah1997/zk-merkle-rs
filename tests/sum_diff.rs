@@ -1,8 +1,8 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, MerkleSumTree, SumAmountChange, SumDiffError, SumLeaf, SumNetChange,
-    SumOverflow,
+    diff_sum_leaves, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumDiffError, SumLeaf,
+    SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -105,4 +105,30 @@ fn trees_compare_through_their_leaves() {
     assert_eq!(diff.changed.len(), 1);
     assert_eq!(diff.net_change(), SumNetChange::Increase(3));
     assert!(old.diff(&old).unwrap().is_empty());
+}
+
+#[test]
+fn text_export_lists_the_header_then_each_account_in_id_order() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let after = [leaf(2, 25), leaf(3, 5), leaf(4, 7)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let text = sum_diff_to_text(&diff);
+    let hex = |byte: u8| format!("{}{byte:02x}", "00".repeat(31));
+    let expected = format!(
+        "kind=sum-diff\ntotal_before=55\ntotal_after=37\nunchanged=1\nadded={}:7\nremoved={}:40\nchanged={}:10:25\n",
+        hex(4),
+        hex(1),
+        hex(2)
+    );
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn text_export_of_an_empty_diff_is_only_the_header() {
+    let leaves = [leaf(1, 4)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(
+        sum_diff_to_text(&diff),
+        "kind=sum-diff\ntotal_before=4\ntotal_after=4\nunchanged=1\n"
+    );
 }

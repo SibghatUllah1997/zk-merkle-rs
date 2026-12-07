@@ -196,3 +196,38 @@ impl MerkleSumTree {
         diff_sum_leaves(self.leaves(), later.leaves())
     }
 }
+
+/// Export a snapshot diff as `key=value` lines.
+///
+/// The header carries both totals and the unchanged count. Each account
+/// then has one line, in account-id order: `added=<id>:<amount>`,
+/// `removed=<id>:<amount>` or `changed=<id>:<before>:<after>`.
+pub fn sum_diff_to_text(diff: &SumDiff) -> String {
+    let mut out = format!(
+        "kind=sum-diff\ntotal_before={}\ntotal_after={}\nunchanged={}\n",
+        diff.total_before, diff.total_after, diff.unchanged
+    );
+    for leaf in &diff.added {
+        out.push_str(&format!(
+            "added={}:{}\n",
+            to_hex32(&leaf.account_id),
+            leaf.amount
+        ));
+    }
+    for leaf in &diff.removed {
+        out.push_str(&format!(
+            "removed={}:{}\n",
+            to_hex32(&leaf.account_id),
+            leaf.amount
+        ));
+    }
+    for change in &diff.changed {
+        out.push_str(&format!(
+            "changed={}:{}:{}\n",
+            to_hex32(&change.account_id),
+            change.before,
+            change.after
+        ));
+    }
+    out
+}
