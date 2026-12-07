@@ -609,3 +609,70 @@ fn sum_absent_compact_refuses_a_present_account() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains(&present));
 }
+
+fn write_pairs(name: &str, rows: &[(u8, u128)]) -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(name);
+    let mut text = String::from("account_id,amount\n");
+    for (byte, amount) in rows {
+        text.push_str(&format!("{},{amount}\n", to_hex32(&[*byte; 32])));
+    }
+    std::fs::write(&path, text).expect("write csv");
+    path
+}
+
+#[test]
+fn sum_diff_lists_added_removed_and_changed_accounts() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-old.csv",
+        &[(1, 40), (2, 10), (3, 5)],
+    );
+    let new = write_pairs("zk-merkle-cli-sum-diff-new.csv", &[(2, 25), (3, 5), (4, 7)]);
+    let out = merkle()
+        .args(["sum-diff", old.to_str().unwrap(), new.to_str().unwrap()])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).expect("utf-8");
+    assert_eq!(
+        printed,
+        format!(
+            "kind=sum-diff\ntotal_before=55\ntotal_after=37\nunchanged=1\nadded={}:7\nremoved={}:40\nchanged={}:10:25\n",
+            to_hex32(&[4u8; 32]),
+            to_hex32(&[1u8; 32]),
+            to_hex32(&[2u8; 32]),
+        )
+    );
+}
+
+#[test]
+fn sum_diff_refuses_a_snapshot_that_repeats_an_account() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-dup.csv", &[(1, 1), (1, 2)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-ok.csv", &[(1, 1)]);
+    let out = merkle()
+        .args(["sum-diff", old.to_str().unwrap(), new.to_str().unwrap()])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("earlier snapshot repeats account"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn sum_diff_missing_file_exits_nonzero() {
+    let out = merkle()
+        .args(["sum-diff", "/no/such/before.csv", "/no/such/after.csv"])
+        .output()
+        .expect("run merkle");
+    assert!(!out.status.success());
+}
