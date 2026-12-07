@@ -114,3 +114,13 @@ published root (and count wrap) is checked.
 
 57. [x] Add `prove_absent_compact` that shares neighbour siblings across several missing sum-tree accounts (2026-12-02)
 58. [x] Verify the compact absence proof against the same committed root, and export/import it as text plus a CLI (2026-12-02)
+
+## Phase 9: Sum-tree snapshot diff
+
+Before a new root is published, an operator wants to see what moved since
+the last snapshot. The diff compares two liabilities exports by account id
+and reports added, removed, and changed accounts with both totals. It does
+not rebuild a tree, so it works on unsorted exports too.
+
+59. [x] Add `diff_sum_leaves` that lists added, removed and changed accounts between two snapshots (2026-12-03)
+60. [x] Export the diff as text and add a `sum-diff` CLI command (2026-12-07)

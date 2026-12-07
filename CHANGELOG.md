@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-07
+
+- `sum_diff_to_text` exports a snapshot diff as `key=value` lines: both totals, the unchanged count, then each added, removed, and changed account in id order
+- `merkle sum-diff <before-csv> <after-csv>` prints that diff for two liabilities exports, and exits 1 if either file repeats an account id
+- `diff_sum_leaves` (added on 2026-12-03) compares two snapshots by account id, so it also works on unsorted exports
+
 ## 2026-12-02
 
 - `prove_absent_compact` builds one absence proof for several missing sum-tree accounts that shares the neighbour siblings independent gap proofs repeat
