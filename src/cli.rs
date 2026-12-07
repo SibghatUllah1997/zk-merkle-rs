@@ -27,6 +27,11 @@ pub enum Command {
     SumBuild {
         path: String,
     },
+    /// Compare two CSV snapshots and list added, removed and changed accounts.
+    SumDiff {
+        before: String,
+        after: String,
+    },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
     SumProve {
         path: String,
@@ -151,6 +156,8 @@ pub enum CliError {
     SumBuild(crate::sum::SumBuildError),
     #[cfg(feature = "merkle_sum")]
     Absence(crate::sum::AbsenceError),
+    #[cfg(feature = "merkle_sum")]
+    SumDiff(crate::sum::SumDiffError),
 }
 
 impl std::fmt::Display for CliError {
@@ -193,6 +200,8 @@ impl std::fmt::Display for CliError {
             CliError::SumBuild(err) => write!(f, "{err}"),
             #[cfg(feature = "merkle_sum")]
             CliError::Absence(err) => write!(f, "verification failed: {err}"),
+            #[cfg(feature = "merkle_sum")]
+            CliError::SumDiff(err) => write!(f, "{err}"),
         }
     }
 }
@@ -214,6 +223,8 @@ impl std::error::Error for CliError {
             CliError::SumBuild(crate::sum::SumBuildError::Overflow(err)) => Some(err),
             #[cfg(feature = "merkle_sum")]
             CliError::Absence(err) => Some(err),
+            #[cfg(feature = "merkle_sum")]
+            CliError::SumDiff(err) => Some(err),
             _ => None,
         }
     }
@@ -248,6 +259,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
+        "    merkle sum-diff <before-csv> <after-csv>\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -264,6 +276,7 @@ pub fn usage() -> &'static str {
         "    merkle help\n\n",
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
+        "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
         "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
@@ -292,6 +305,7 @@ where
         "prove" => parse_prove(args),
         "verify" => parse_verify(args),
         "sum-build" => parse_sum_build(args),
+        "sum-diff" => parse_sum_diff(args),
         "sum-prove" => parse_sum_prove(args),
         "sum-verify" => parse_sum_verify(args),
         "sum-absent" => parse_sum_absent(args),
@@ -467,6 +481,33 @@ where
     }
     let path = path.ok_or(CliError::MissingValue("<csv-file>"))?;
     Ok(Command::SumBuild { path })
+}
+
+fn parse_sum_diff<I, S>(args: I) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut files: Vec<String> = Vec::new();
+    for arg in args {
+        let arg = arg.as_ref();
+        if arg == "-h" || arg == "--help" {
+            return Ok(Command::Help);
+        }
+        if arg.starts_with('-') {
+            return Err(CliError::UnknownFlag(String::from(arg)));
+        }
+        if files.len() == 2 {
+            return Err(CliError::Usage(format!(
+                "unexpected argument {arg:?}; sum-diff takes two CSV files"
+            )));
+        }
+        files.push(String::from(arg));
+    }
+    let mut files = files.into_iter();
+    let before = files.next().ok_or(CliError::MissingValue("<before-csv>"))?;
+    let after = files.next().ok_or(CliError::MissingValue("<after-csv>"))?;
+    Ok(Command::SumDiff { before, after })
 }
 
 /// Positional file plus one optional value per requested flag.
@@ -973,6 +1014,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
         Command::Prove { index, leaves } => run_prove(index, &leaves),
         Command::Verify { leaf, root, steps } => run_verify(&leaf, root, &steps),
         Command::SumBuild { path } => run_sum_build(&path),
+        Command::SumDiff { before, after } => run_sum_diff(&before, &after),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
         Command::SumVerify {
             path,
@@ -1274,6 +1316,23 @@ fn run_sum_verify_many(
             ));
         }
         Ok(out)
+    }
+}
+
+fn run_sum_diff(before: &str, after: &str) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = (before, after);
+        Err(needs_merkle_sum("sum-diff"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        use crate::sum::{diff_sum_leaves, parse_sum_csv, sum_diff_to_text};
+
+        let old = parse_sum_csv(&read_file(before)?).map_err(CliError::SumCsv)?;
+        let new = parse_sum_csv(&read_file(after)?).map_err(CliError::SumCsv)?;
+        let diff = diff_sum_leaves(&old, &new).map_err(CliError::SumDiff)?;
+        Ok(sum_diff_to_text(&diff))
     }
 }
 
@@ -1711,6 +1770,33 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(out, "ok\n");
+    }
+
+    #[test]
+    fn parse_sum_diff_takes_two_files() {
+        assert_eq!(
+            parse_args(args(&["sum-diff", "old.csv", "new.csv"])).unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+            }
+        );
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "old.csv"])).unwrap_err(),
+            CliError::MissingValue("<after-csv>")
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff"])).unwrap_err(),
+            CliError::MissingValue("<before-csv>")
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "c"])).unwrap_err(),
+            CliError::Usage(_)
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "--bad", "a"])).unwrap_err(),
+            CliError::UnknownFlag(_)
+        ));
     }
 
     #[test]
