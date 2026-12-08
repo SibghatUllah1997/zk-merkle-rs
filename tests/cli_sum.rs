@@ -676,3 +676,72 @@ fn sum_diff_missing_file_exits_nonzero() {
         .expect("run merkle");
     assert!(!out.status.success());
 }
+
+#[test]
+fn sum_diff_within_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-lim-old.csv", &[(1, 40), (2, 10)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-lim-new.csv", &[(2, 10)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-removed",
+            "1",
+            "--max-net-decrease",
+            "40",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(printed.starts_with("kind=sum-diff\n"), "{printed}");
+    assert!(!printed.contains("limit_exceeded"), "{printed}");
+}
+
+#[test]
+fn sum_diff_past_a_limit_exits_one_and_names_each_limit() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-over-old.csv", &[(1, 70), (2, 30)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-over-new.csv", &[(2, 20)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-removed",
+            "0",
+            "--max-net-decrease",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("total_before=100"), "{stderr}");
+    assert!(
+        stderr.contains("limit_exceeded=1 accounts removed, limit is 0"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("limit_exceeded=total fell by 80, limit is 50"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn sum_diff_rejects_a_limit_that_is_not_a_number() {
+    let out = merkle()
+        .args(["sum-diff", "a.csv", "b.csv", "--max-removed", "many"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(2));
+}
