@@ -1,8 +1,8 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumDiffError, SumLeaf,
-    SumNetChange, SumOverflow,
+    diff_sum_leaves, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumDiffError, SumDiffLimits,
+    SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -131,4 +131,64 @@ fn text_export_of_an_empty_diff_is_only_the_header() {
         sum_diff_to_text(&diff),
         "kind=sum-diff\ntotal_before=4\ntotal_after=4\nunchanged=1\n"
     );
+}
+
+#[test]
+fn default_limits_accept_every_diff() {
+    let diff = diff_sum_leaves(&[leaf(1, 100), leaf(2, 50)], &[]).unwrap();
+    assert!(diff.check_limits(&SumDiffLimits::default()).is_empty());
+}
+
+#[test]
+fn flags_too_many_removed_accounts() {
+    let diff = diff_sum_leaves(&[leaf(1, 1), leaf(2, 1), leaf(3, 1)], &[leaf(3, 1)]).unwrap();
+    let limits = SumDiffLimits {
+        max_removed: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TooManyRemoved { removed: 2, max: 1 }]
+    );
+    let at_limit = SumDiffLimits {
+        max_removed: Some(2),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+}
+
+#[test]
+fn flags_a_net_decrease_but_not_an_increase() {
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[leaf(1, 60)]).unwrap();
+    let limits = SumDiffLimits {
+        max_net_decrease: Some(30),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        drop.check_limits(&limits),
+        vec![SumDiffViolation::NetDecreaseTooLarge {
+            decrease: 40,
+            max: 30
+        }]
+    );
+    let rise = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 100)]).unwrap();
+    assert!(rise.check_limits(&limits).is_empty());
+    let exact = SumDiffLimits {
+        max_net_decrease: Some(40),
+        ..SumDiffLimits::default()
+    };
+    assert!(drop.check_limits(&exact).is_empty());
+}
+
+#[test]
+fn reports_both_violations_in_a_fixed_order() {
+    let diff = diff_sum_leaves(&[leaf(1, 70), leaf(2, 30)], &[]).unwrap();
+    let limits = SumDiffLimits {
+        max_removed: Some(0),
+        max_net_decrease: Some(10),
+    };
+    let found = diff.check_limits(&limits);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].to_string(), "2 accounts removed, limit is 0");
+    assert_eq!(found[1].to_string(), "total fell by 100, limit is 10");
 }

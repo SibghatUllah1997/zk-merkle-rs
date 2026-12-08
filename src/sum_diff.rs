@@ -187,6 +187,75 @@ pub fn diff_sum_leaves(before: &[SumLeaf], after: &[SumLeaf]) -> Result<SumDiff,
     Ok(diff)
 }
 
+/// Limits a snapshot diff must stay within before a new root is published.
+///
+/// A limit left as `None` is not checked, so `SumDiffLimits::default()`
+/// accepts every diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SumDiffLimits {
+    /// Most accounts that may disappear from the later snapshot.
+    pub max_removed: Option<usize>,
+    /// Largest drop in the liability total that is still accepted.
+    pub max_net_decrease: Option<u128>,
+}
+
+/// One limit from [`SumDiffLimits`] that a diff went past.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SumDiffViolation {
+    /// More accounts were removed than allowed.
+    TooManyRemoved {
+        /// Accounts removed in this diff.
+        removed: usize,
+        /// The limit that was set.
+        max: usize,
+    },
+    /// The liability total fell by more than allowed.
+    NetDecreaseTooLarge {
+        /// How far the total fell.
+        decrease: u128,
+        /// The limit that was set.
+        max: u128,
+    },
+}
+
+impl core::fmt::Display for SumDiffViolation {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SumDiffViolation::TooManyRemoved { removed, max } => {
+                write!(f, "{removed} accounts removed, limit is {max}")
+            }
+            SumDiffViolation::NetDecreaseTooLarge { decrease, max } => {
+                write!(f, "total fell by {decrease}, limit is {max}")
+            }
+        }
+    }
+}
+
+impl SumDiff {
+    /// Every limit in `limits` that this diff goes past, in a fixed order
+    /// (removed accounts first, then the net decrease). Empty means the diff
+    /// is within bounds.
+    pub fn check_limits(&self, limits: &SumDiffLimits) -> Vec<SumDiffViolation> {
+        let mut found = Vec::new();
+        if let Some(max) = limits.max_removed {
+            if self.removed.len() > max {
+                found.push(SumDiffViolation::TooManyRemoved {
+                    removed: self.removed.len(),
+                    max,
+                });
+            }
+        }
+        if let (Some(max), SumNetChange::Decrease(decrease)) =
+            (limits.max_net_decrease, self.net_change())
+        {
+            if decrease > max {
+                found.push(SumDiffViolation::NetDecreaseTooLarge { decrease, max });
+            }
+        }
+        found
+    }
+}
+
 impl MerkleSumTree {
     /// What changed from this tree's leaves to `later`'s leaves.
     ///
