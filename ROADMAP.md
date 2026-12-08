@@ -124,3 +124,4 @@ not rebuild a tree, so it works on unsorted exports too.
 
 59. [x] Add `diff_sum_leaves` that lists added, removed and changed accounts between two snapshots (2026-12-03)
 60. [x] Export the diff as text and add a `sum-diff` CLI command (2026-12-07)
+61. [x] Add limits to `sum-diff` so a drop in accounts or in the total can fail the command (2026-12-08)

@@ -200,6 +200,19 @@ sorting; it only compares balances by account id.
 It exits 1 if either file repeats an account id, since that would count one
 balance twice, or if a snapshot total overflows `u128`.
 
+Two optional limits turn the comparison into a check:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-removed 0 --max-net-decrease 500
+```
+
+`--max-removed <n>` caps how many accounts may disappear, and
+`--max-net-decrease <amount>` caps how far the liability total may fall. If
+either limit is set, the command still prints the diff, then one
+`limit_exceeded=<reason>` line per limit that was broken, and exits 1. A
+limit value that is not a number exits 2. The library exposes the same check
+as `SumDiff::check_limits` with `SumDiffLimits`.
+
 ## Solvency check against your own snapshot
 
 ```bash
