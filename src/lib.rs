@@ -144,7 +144,8 @@ pub use sum::{
     sum_compact_to_text, sum_diff_to_text, sum_multi_to_text, sum_proof_to_text, AbsenceError,
     AccountId, MerkleSumTree, SumAbsenceNeighbor, SumAbsenceProof, SumAbsentMultiProof,
     SumAmountChange, SumBuildError, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError,
-    SumDiff, SumDiffError, SumInclusionProof, SumLeaf, SumMultiItem, SumMultiProof, SumNetChange,
-    SumNode, SumOverflow, SumProofError, SumProofStep, SumProofTextError,
+    SumDiff, SumDiffError, SumDiffLimits, SumDiffViolation, SumInclusionProof, SumLeaf,
+    SumMultiItem, SumMultiProof, SumNetChange, SumNode, SumOverflow, SumProofError, SumProofStep,
+    SumProofTextError,
 };
 pub use tree::{LeafInfo, MerkleRoot, MerkleTree};

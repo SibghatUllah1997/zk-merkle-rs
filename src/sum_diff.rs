@@ -235,6 +235,22 @@ impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
     /// (removed accounts first, then the net decrease). Empty means the diff
     /// is within bounds.
+    ///
+    /// ```
+    /// use merkle_tree::{diff_sum_leaves, SumDiffLimits, SumDiffViolation, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 90), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([2u8; 32], 10)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// let limits = SumDiffLimits {
+    ///     max_net_decrease: Some(50),
+    ///     ..SumDiffLimits::default()
+    /// };
+    /// assert_eq!(
+    ///     diff.check_limits(&limits),
+    ///     vec![SumDiffViolation::NetDecreaseTooLarge { decrease: 90, max: 50 }]
+    /// );
+    /// ```
     pub fn check_limits(&self, limits: &SumDiffLimits) -> Vec<SumDiffViolation> {
         let mut found = Vec::new();
         if let Some(max) = limits.max_removed {
