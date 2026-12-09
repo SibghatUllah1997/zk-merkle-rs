@@ -141,11 +141,11 @@ pub use sum::{
     commit_sum_root, diff_sum_leaves, parse_sum_absent_multi_text, parse_sum_absent_text,
     parse_sum_compact_absent_text, parse_sum_compact_text, parse_sum_csv, parse_sum_multi_text,
     parse_sum_proof_text, sum_absent_multi_to_text, sum_absent_to_text, sum_compact_absent_to_text,
-    sum_compact_to_text, sum_diff_to_text, sum_multi_to_text, sum_proof_to_text, AbsenceError,
-    AccountId, MerkleSumTree, SumAbsenceNeighbor, SumAbsenceProof, SumAbsentMultiProof,
-    SumAmountChange, SumBuildError, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError,
-    SumDiff, SumDiffError, SumDiffLimits, SumDiffViolation, SumInclusionProof, SumLeaf,
-    SumMultiItem, SumMultiProof, SumNetChange, SumNode, SumOverflow, SumProofError, SumProofStep,
-    SumProofTextError,
+    sum_compact_to_text, sum_diff_summary, sum_diff_to_text, sum_multi_to_text, sum_proof_to_text,
+    AbsenceError, AccountId, MerkleSumTree, SumAbsenceNeighbor, SumAbsenceProof,
+    SumAbsentMultiProof, SumAmountChange, SumBuildError, SumCompactAbsentProof,
+    SumCompactMultiProof, SumCsvError, SumDiff, SumDiffError, SumDiffLimits, SumDiffViolation,
+    SumInclusionProof, SumLeaf, SumMultiItem, SumMultiProof, SumNetChange, SumNode, SumOverflow,
+    SumProofError, SumProofStep, SumProofTextError,
 };
 pub use tree::{LeafInfo, MerkleRoot, MerkleTree};

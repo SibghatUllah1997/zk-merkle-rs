@@ -1,8 +1,8 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumDiffError, SumDiffLimits,
-    SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
+    diff_sum_leaves, sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange,
+    SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -191,4 +191,32 @@ fn reports_both_violations_in_a_fixed_order() {
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].to_string(), "2 accounts removed, limit is 0");
     assert_eq!(found[1].to_string(), "total fell by 100, limit is 10");
+}
+
+#[test]
+fn summary_counts_each_kind_and_signs_the_net_change() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(4, 7)];
+    let after = [leaf(2, 25), leaf(3, 5), leaf(4, 7)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_summary(&diff),
+        "added=1 removed=1 changed=1 unchanged=1 net=-20"
+    );
+}
+
+#[test]
+fn summary_shows_a_rise_with_a_plus_and_no_movement_as_zero() {
+    let rise = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 100), leaf(2, 5)]).unwrap();
+    assert_eq!(
+        sum_diff_summary(&rise),
+        "added=1 removed=0 changed=1 unchanged=0 net=+45"
+    );
+    let same = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 60)]).unwrap();
+    assert_eq!(
+        sum_diff_summary(&same),
+        "added=0 removed=0 changed=0 unchanged=1 net=0"
+    );
+    // A swap of balances changes accounts but not the total.
+    let swap = diff_sum_leaves(&[leaf(1, 10), leaf(2, 20)], &[leaf(1, 20), leaf(2, 10)]).unwrap();
+    assert!(sum_diff_summary(&swap).ends_with("changed=2 unchanged=0 net=0"));
 }

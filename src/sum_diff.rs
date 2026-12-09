@@ -316,3 +316,35 @@ pub fn sum_diff_to_text(diff: &SumDiff) -> String {
     }
     out
 }
+
+/// One-line summary of a snapshot diff, for logs and CI output.
+///
+/// The counts come first, then the net movement of the liability total with
+/// an explicit sign: `net=+20`, `net=-80` or `net=0`.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_summary, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([2u8; 32], 25), SumLeaf::new([3u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(
+///     sum_diff_summary(&diff),
+///     "added=1 removed=1 changed=1 unchanged=0 net=-20"
+/// );
+/// ```
+pub fn sum_diff_summary(diff: &SumDiff) -> String {
+    let net = match diff.net_change() {
+        SumNetChange::Unchanged => String::from("0"),
+        SumNetChange::Increase(amount) => format!("+{amount}"),
+        SumNetChange::Decrease(amount) => format!("-{amount}"),
+    };
+    format!(
+        "added={} removed={} changed={} unchanged={} net={}",
+        diff.added.len(),
+        diff.removed.len(),
+        diff.changed.len(),
+        diff.unchanged,
+        net
+    )
+}
