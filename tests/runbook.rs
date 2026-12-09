@@ -23,6 +23,8 @@ fn runbook_names_the_cli_commands() {
         "sum-verify-absent",
         "sum-absent-compact",
         "sum-verify-absent-compact",
+        "sum-diff",
+        "--summary",
         "solvency",
         "verifyInclusionProof",
         "verifySumProof",

@@ -213,6 +213,18 @@ either limit is set, the command still prints the diff, then one
 limit value that is not a number exits 2. The library exposes the same check
 as `SumDiff::check_limits` with `SumDiffLimits`.
 
+For a CI log, `--summary` swaps the full listing for one line:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --summary
+# added=2 removed=1 changed=3 unchanged=120 net=-45
+```
+
+`net` is the move in the liability total with an explicit sign (`+`, `-`, or
+`0`). Limits still apply: if one is broken the summary line is followed by the
+`limit_exceeded` lines and the command exits 1. The library function is
+`sum_diff_summary`.
+
 ## Solvency check against your own snapshot
 
 ```bash
