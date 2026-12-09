@@ -33,6 +33,7 @@ pub enum Command {
         after: String,
         max_removed: Option<usize>,
         max_net_decrease: Option<u128>,
+        summary: bool,
     },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
     SumProve {
@@ -265,7 +266,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--summary]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -284,6 +285,7 @@ pub fn usage() -> &'static str {
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
         "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
         "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed or --max-net-decrease is passed.\n",
+        "sum-diff --summary prints one line (added, removed, changed, unchanged, net) instead of every account.\n",
         "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
@@ -498,11 +500,16 @@ where
     let mut files: Vec<String> = Vec::new();
     let mut max_removed = None;
     let mut max_net_decrease = None;
+    let mut summary = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
         if arg == "-h" || arg == "--help" {
             return Ok(Command::Help);
+        }
+        if arg == "--summary" {
+            summary = true;
+            continue;
         }
         if arg == "--max-removed" {
             let raw = args.next().ok_or(CliError::MissingValue("--max-removed"))?;
@@ -534,6 +541,7 @@ where
         after,
         max_removed,
         max_net_decrease,
+        summary,
     })
 }
 
@@ -1046,7 +1054,8 @@ pub fn run(command: Command) -> Result<String, CliError> {
             after,
             max_removed,
             max_net_decrease,
-        } => run_sum_diff(&before, &after, max_removed, max_net_decrease),
+            summary,
+        } => run_sum_diff(&before, &after, max_removed, max_net_decrease, summary),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
         Command::SumVerify {
             path,
@@ -1356,20 +1365,27 @@ fn run_sum_diff(
     after: &str,
     max_removed: Option<usize>,
     max_net_decrease: Option<u128>,
+    summary: bool,
 ) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (before, after, max_removed, max_net_decrease);
+        let _ = (before, after, max_removed, max_net_decrease, summary);
         Err(needs_merkle_sum("sum-diff"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{diff_sum_leaves, parse_sum_csv, sum_diff_to_text, SumDiffLimits};
+        use crate::sum::{
+            diff_sum_leaves, parse_sum_csv, sum_diff_summary, sum_diff_to_text, SumDiffLimits,
+        };
 
         let old = parse_sum_csv(&read_file(before)?).map_err(CliError::SumCsv)?;
         let new = parse_sum_csv(&read_file(after)?).map_err(CliError::SumCsv)?;
         let diff = diff_sum_leaves(&old, &new).map_err(CliError::SumDiff)?;
-        let mut text = sum_diff_to_text(&diff);
+        let mut text = if summary {
+            format!("{}\n", sum_diff_summary(&diff))
+        } else {
+            sum_diff_to_text(&diff)
+        };
         let limits = SumDiffLimits {
             max_removed,
             max_net_decrease,
@@ -1830,6 +1846,7 @@ mod tests {
                 after: String::from("new.csv"),
                 max_removed: None,
                 max_net_decrease: None,
+                summary: false,
             }
         );
         assert!(matches!(
@@ -1868,8 +1885,27 @@ mod tests {
                 after: String::from("new.csv"),
                 max_removed: Some(3),
                 max_net_decrease: Some(500),
+                summary: false,
             }
         );
+    }
+
+    #[test]
+    fn parse_sum_diff_reads_summary_in_any_position() {
+        assert_eq!(
+            parse_args(args(&["sum-diff", "--summary", "old.csv", "new.csv"])).unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                summary: true,
+            }
+        );
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "old.csv", "--summary"])).unwrap_err(),
+            CliError::MissingValue("<after-csv>")
+        ));
     }
 
     #[test]
