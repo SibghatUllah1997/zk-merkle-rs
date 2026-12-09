@@ -745,3 +745,86 @@ fn sum_diff_rejects_a_limit_that_is_not_a_number() {
         .expect("run merkle");
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn sum_diff_summary_prints_a_single_line() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-sum-old.csv",
+        &[(1, 40), (2, 10), (4, 7)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-sum-new.csv",
+        &[(2, 25), (3, 5), (4, 7)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            "--summary",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).expect("utf-8");
+    assert_eq!(printed, "added=1 removed=1 changed=1 unchanged=1 net=-20\n");
+}
+
+#[test]
+fn sum_diff_summary_of_identical_snapshots_shows_no_movement() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-same-old.csv", &[(1, 5), (2, 6)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-same-new.csv", &[(1, 5), (2, 6)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).expect("utf-8"),
+        "added=0 removed=0 changed=0 unchanged=2 net=0\n"
+    );
+}
+
+#[test]
+fn sum_diff_summary_still_fails_on_a_limit() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-sumlim-old.csv", &[(1, 70), (2, 30)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-sumlim-new.csv", &[(2, 30)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--max-removed",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.starts_with("added=0 removed=1 changed=0 unchanged=1 net=-70\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("limit_exceeded=1 accounts removed, limit is 0"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("kind=sum-diff"), "{stderr}");
+}
