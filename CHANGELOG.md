@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09
+
+- `sum_diff_summary` turns a snapshot diff into one line: `added=<n> removed=<n> changed=<n> unchanged=<n> net=<signed amount>`. It is exported from the crate root.
+- `merkle sum-diff --summary` prints that line instead of every account. Limits still apply, so a broken `--max-removed` or `--max-net-decrease` follows the summary with `limit_exceeded=` lines and exits 1.
+
 ## 2026-12-08
 
 - `SumDiffLimits` sets two optional limits on a snapshot diff: how many accounts may be removed, and how far the liability total may fall. `SumDiff::check_limits` returns each limit that was passed, in a fixed order.
