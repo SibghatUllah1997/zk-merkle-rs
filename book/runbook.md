@@ -213,6 +213,22 @@ either limit is set, the command still prints the diff, then one
 limit value that is not a number exits 2. The library exposes the same check
 as `SumDiff::check_limits` with `SumDiffLimits`.
 
+The same two ideas work in the other direction, for a snapshot that grows
+faster than expected:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-added 50 --max-net-increase 10000
+```
+
+`--max-added <n>` caps how many new accounts may appear, and
+`--max-net-increase <amount>` caps how far the liability total may rise. They
+report and exit exactly like the limits above, with lines such as
+`limit_exceeded=61 accounts added, limit is 50` and
+`limit_exceeded=total rose by 12000, limit is 10000`. A snapshot that only
+shrinks never trips a growth limit, and one that only grows never trips a
+shrink limit. When several limits are broken they are listed in a fixed order:
+removed, net decrease, added, net increase.
+
 For a CI log, `--summary` swaps the full listing for one line:
 
 ```bash
