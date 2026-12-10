@@ -828,3 +828,133 @@ fn sum_diff_summary_still_fails_on_a_limit() {
     );
     assert!(!stderr.contains("kind=sum-diff"), "{stderr}");
 }
+
+#[test]
+fn sum_diff_within_growth_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-grow-ok-old.csv", &[(1, 10)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-grow-ok-new.csv", &[(1, 10), (2, 5)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added",
+            "1",
+            "--max-net-increase",
+            "5",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).expect("utf-8");
+    assert!(printed.starts_with("kind=sum-diff\n"), "{printed}");
+    assert!(!printed.contains("limit_exceeded"), "{printed}");
+}
+
+#[test]
+fn sum_diff_past_a_growth_limit_exits_one_and_names_each_limit() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-grow-over-old.csv", &[(1, 10)]);
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-grow-over-new.csv",
+        &[(1, 10), (2, 50), (3, 40)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added",
+            "1",
+            "--max-net-increase",
+            "60",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("total_after=100"), "{stderr}");
+    assert!(
+        stderr.contains("limit_exceeded=2 accounts added, limit is 1"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("limit_exceeded=total rose by 90, limit is 60"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn sum_diff_growth_limits_follow_the_summary_line() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-grow-sum-old.csv", &[(1, 10)]);
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-grow-sum-new.csv",
+        &[(1, 10), (2, 90)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--max-net-increase",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=1 removed=0 changed=0 unchanged=1 net=+90\nlimit_exceeded=total rose by 90, limit is 50"
+    );
+}
+
+#[test]
+fn sum_diff_growth_limits_ignore_a_shrinking_snapshot() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-grow-shrink-old.csv",
+        &[(1, 70), (2, 30)],
+    );
+    let new = write_pairs("zk-merkle-cli-sum-diff-grow-shrink-new.csv", &[(2, 30)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added",
+            "0",
+            "--max-net-increase",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_rejects_a_growth_limit_that_is_not_a_number() {
+    for flag in ["--max-added", "--max-net-increase"] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+}
