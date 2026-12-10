@@ -1,3 +1,8 @@
+## 2026-12-10
+
+- `SumDiffLimits` gains `max_added` and `max_net_increase`, the mirror of the removed and net-decrease limits. `SumDiff::check_limits` now lists broken limits as removed, net decrease, added, then net increase, using the new `TooManyAdded` and `NetIncreaseTooLarge` violations.
+- `merkle sum-diff --max-added <n> --max-net-increase <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2, and a shrinking snapshot never trips a growth limit.
+
 # Changelog
 
 ## 2026-12-09

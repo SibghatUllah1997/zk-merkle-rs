@@ -126,3 +126,4 @@ not rebuild a tree, so it works on unsorted exports too.
 60. [x] Export the diff as text and add a `sum-diff` CLI command (2026-12-07)
 61. [x] Add limits to `sum-diff` so a drop in accounts or in the total can fail the command (2026-12-08)
 62. [x] Add a one-line `--summary` view of a snapshot diff for `sum-diff` and CI logs (2026-12-09)
+63. [x] Add growth limits to `sum-diff` so a jump in new accounts or in the liability total can fail the command (2026-12-10)
