@@ -197,6 +197,10 @@ pub struct SumDiffLimits {
     pub max_removed: Option<usize>,
     /// Largest drop in the liability total that is still accepted.
     pub max_net_decrease: Option<u128>,
+    /// Most accounts that may appear in the later snapshot and not the earlier one.
+    pub max_added: Option<usize>,
+    /// Largest rise in the liability total that is still accepted.
+    pub max_net_increase: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -216,6 +220,20 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// More accounts were added than allowed.
+    TooManyAdded {
+        /// Accounts added in this diff.
+        added: usize,
+        /// The limit that was set.
+        max: usize,
+    },
+    /// The liability total rose by more than allowed.
+    NetIncreaseTooLarge {
+        /// How far the total rose.
+        increase: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -227,14 +245,20 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::NetDecreaseTooLarge { decrease, max } => {
                 write!(f, "total fell by {decrease}, limit is {max}")
             }
+            SumDiffViolation::TooManyAdded { added, max } => {
+                write!(f, "{added} accounts added, limit is {max}")
+            }
+            SumDiffViolation::NetIncreaseTooLarge { increase, max } => {
+                write!(f, "total rose by {increase}, limit is {max}")
+            }
         }
     }
 }
 
 impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
-    /// (removed accounts first, then the net decrease). Empty means the diff
-    /// is within bounds.
+    /// (removed accounts, net decrease, added accounts, net increase). Empty
+    /// means the diff is within bounds.
     ///
     /// ```
     /// use merkle_tree::{diff_sum_leaves, SumDiffLimits, SumDiffViolation, SumLeaf};
@@ -266,6 +290,21 @@ impl SumDiff {
         {
             if decrease > max {
                 found.push(SumDiffViolation::NetDecreaseTooLarge { decrease, max });
+            }
+        }
+        if let Some(max) = limits.max_added {
+            if self.added.len() > max {
+                found.push(SumDiffViolation::TooManyAdded {
+                    added: self.added.len(),
+                    max,
+                });
+            }
+        }
+        if let (Some(max), SumNetChange::Increase(increase)) =
+            (limits.max_net_increase, self.net_change())
+        {
+            if increase > max {
+                found.push(SumDiffViolation::NetIncreaseTooLarge { increase, max });
             }
         }
         found

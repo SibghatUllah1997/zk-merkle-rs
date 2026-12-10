@@ -186,6 +186,7 @@ fn reports_both_violations_in_a_fixed_order() {
     let limits = SumDiffLimits {
         max_removed: Some(0),
         max_net_decrease: Some(10),
+        ..SumDiffLimits::default()
     };
     let found = diff.check_limits(&limits);
     assert_eq!(found.len(), 2);
@@ -219,4 +220,69 @@ fn summary_shows_a_rise_with_a_plus_and_no_movement_as_zero() {
     // A swap of balances changes accounts but not the total.
     let swap = diff_sum_leaves(&[leaf(1, 10), leaf(2, 20)], &[leaf(1, 20), leaf(2, 10)]).unwrap();
     assert!(sum_diff_summary(&swap).ends_with("changed=2 unchanged=0 net=0"));
+}
+
+#[test]
+fn flags_too_many_added_accounts() {
+    let diff = diff_sum_leaves(&[leaf(1, 5)], &[leaf(1, 5), leaf(2, 1), leaf(3, 1)]).unwrap();
+    let limits = SumDiffLimits {
+        max_added: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TooManyAdded { added: 2, max: 1 }]
+    );
+    let at_limit = SumDiffLimits {
+        max_added: Some(2),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+}
+
+#[test]
+fn flags_a_net_increase_but_not_a_decrease() {
+    let rise = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 100)]).unwrap();
+    let limits = SumDiffLimits {
+        max_net_increase: Some(30),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        rise.check_limits(&limits),
+        vec![SumDiffViolation::NetIncreaseTooLarge {
+            increase: 40,
+            max: 30
+        }]
+    );
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[leaf(1, 60)]).unwrap();
+    assert!(drop.check_limits(&limits).is_empty());
+    let exact = SumDiffLimits {
+        max_net_increase: Some(40),
+        ..SumDiffLimits::default()
+    };
+    assert!(rise.check_limits(&exact).is_empty());
+}
+
+#[test]
+fn growth_limits_come_after_the_shrink_limits_in_the_report() {
+    let diff = diff_sum_leaves(&[leaf(1, 10)], &[leaf(2, 90), leaf(3, 10)]).unwrap();
+    let limits = SumDiffLimits {
+        max_removed: Some(0),
+        max_net_decrease: Some(0),
+        max_added: Some(1),
+        max_net_increase: Some(50),
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            "1 accounts removed, limit is 0",
+            "2 accounts added, limit is 1",
+            "total rose by 90, limit is 50",
+        ]
+    );
 }

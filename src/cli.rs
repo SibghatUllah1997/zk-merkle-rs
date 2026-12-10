@@ -1389,6 +1389,7 @@ fn run_sum_diff(
         let limits = SumDiffLimits {
             max_removed,
             max_net_decrease,
+            ..SumDiffLimits::default()
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {
