@@ -35,6 +35,7 @@ pub enum Command {
         max_net_decrease: Option<u128>,
         max_added: Option<usize>,
         max_net_increase: Option<u128>,
+        max_account_change: Option<u128>,
         summary: bool,
     },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
@@ -268,7 +269,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--summary]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--summary]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -286,7 +287,7 @@ pub fn usage() -> &'static str {
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
         "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
-        "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added or --max-net-increase is passed.\n",
+        "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added, --max-net-increase or --max-account-change is passed.\n",
         "sum-diff --summary prints one line (added, removed, changed, unchanged, net) instead of every account.\n",
         "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
@@ -504,6 +505,7 @@ where
     let mut max_net_decrease = None;
     let mut max_added = None;
     let mut max_net_increase = None;
+    let mut max_account_change = None;
     let mut summary = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -539,6 +541,13 @@ where
             max_net_increase = Some(parse_amount(raw.as_ref())?);
             continue;
         }
+        if arg == "--max-account-change" {
+            let raw = args
+                .next()
+                .ok_or(CliError::MissingValue("--max-account-change"))?;
+            max_account_change = Some(parse_amount(raw.as_ref())?);
+            continue;
+        }
         if arg.starts_with('-') {
             return Err(CliError::UnknownFlag(String::from(arg)));
         }
@@ -559,6 +568,7 @@ where
         max_net_decrease,
         max_added,
         max_net_increase,
+        max_account_change,
         summary,
     })
 }
@@ -1074,6 +1084,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
             max_net_decrease,
             max_added,
             max_net_increase,
+            max_account_change,
             summary,
         } => run_sum_diff(
             &before,
@@ -1083,6 +1094,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
                 max_net_decrease,
                 max_added,
                 max_net_increase,
+                max_account_change,
             },
             summary,
         ),
@@ -1390,7 +1402,7 @@ fn run_sum_verify_many(
     }
 }
 
-/// The four optional limits that `sum-diff` reads from its flags.
+/// The five optional limits that `sum-diff` reads from its flags.
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(not(feature = "merkle_sum"), allow(dead_code))]
 struct SumDiffCliLimits {
@@ -1398,6 +1410,7 @@ struct SumDiffCliLimits {
     max_net_decrease: Option<u128>,
     max_added: Option<usize>,
     max_net_increase: Option<u128>,
+    max_account_change: Option<u128>,
 }
 
 fn run_sum_diff(
@@ -1430,7 +1443,7 @@ fn run_sum_diff(
             max_net_decrease: cli_limits.max_net_decrease,
             max_added: cli_limits.max_added,
             max_net_increase: cli_limits.max_net_increase,
-            max_account_change: None,
+            max_account_change: cli_limits.max_account_change,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {
@@ -1890,6 +1903,7 @@ mod tests {
                 max_net_decrease: None,
                 max_added: None,
                 max_net_increase: None,
+                max_account_change: None,
                 summary: false,
             }
         );
@@ -1931,6 +1945,7 @@ mod tests {
                 max_net_decrease: Some(500),
                 max_added: None,
                 max_net_increase: None,
+                max_account_change: None,
                 summary: false,
             }
         );
@@ -1947,6 +1962,7 @@ mod tests {
                 max_net_decrease: None,
                 max_added: None,
                 max_net_increase: None,
+                max_account_change: None,
                 summary: true,
             }
         );
@@ -1954,6 +1970,38 @@ mod tests {
             parse_args(args(&["sum-diff", "old.csv", "--summary"])).unwrap_err(),
             CliError::MissingValue("<after-csv>")
         ));
+    }
+
+    #[test]
+    fn parse_sum_diff_reads_the_account_change_limit() {
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff",
+                "old.csv",
+                "--max-account-change",
+                "250",
+                "new.csv",
+            ]))
+            .unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                max_added: None,
+                max_net_increase: None,
+                max_account_change: Some(250),
+                summary: false,
+            }
+        );
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-account-change"])).unwrap_err(),
+            CliError::MissingValue("--max-account-change")
+        ));
+        assert_eq!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-account-change", "-5"])).unwrap_err(),
+            CliError::InvalidSum(String::from("-5"))
+        );
     }
 
     #[test]
@@ -1996,6 +2044,7 @@ mod tests {
                 max_net_decrease: None,
                 max_added: Some(4),
                 max_net_increase: Some(900),
+                max_account_change: None,
                 summary: false,
             }
         );
