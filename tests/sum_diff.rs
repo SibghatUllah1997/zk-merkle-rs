@@ -286,3 +286,55 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         ]
     );
 }
+
+#[test]
+fn abs_change_is_the_same_for_a_rise_and_a_fall() {
+    let up = SumAmountChange {
+        account_id: id(1),
+        before: 10,
+        after: 25,
+    };
+    let down = SumAmountChange {
+        account_id: id(1),
+        before: 25,
+        after: 10,
+    };
+    assert_eq!(up.abs_change(), 15);
+    assert_eq!(down.abs_change(), 15);
+    let huge = SumAmountChange {
+        account_id: id(1),
+        before: 0,
+        after: u128::MAX,
+    };
+    assert_eq!(huge.abs_change(), u128::MAX);
+}
+
+#[test]
+fn largest_change_picks_the_biggest_move_in_either_direction() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50)];
+    let after = [leaf(1, 20), leaf(2, 60), leaf(3, 50)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let biggest = diff.largest_change().unwrap();
+    assert_eq!(biggest.account_id, id(1));
+    assert_eq!(biggest.abs_change(), 80);
+}
+
+#[test]
+fn largest_change_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(7, 10), leaf(3, 50)];
+    let after = [leaf(7, 40), leaf(3, 20)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.largest_change().unwrap().account_id, id(3));
+}
+
+#[test]
+fn largest_change_is_none_without_changed_balances() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 99)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert!(diff.largest_change().is_none());
+    assert!(diff_sum_leaves(&[], &[])
+        .unwrap()
+        .largest_change()
+        .is_none());
+}

@@ -10,6 +10,22 @@ pub struct SumAmountChange {
     pub after: u128,
 }
 
+impl SumAmountChange {
+    /// How far the balance moved, whichever way it went.
+    ///
+    /// ```
+    /// use merkle_tree::sum::SumAmountChange;
+    ///
+    /// let up = SumAmountChange { account_id: [1u8; 32], before: 10, after: 25 };
+    /// let down = SumAmountChange { account_id: [1u8; 32], before: 25, after: 10 };
+    /// assert_eq!(up.abs_change(), 15);
+    /// assert_eq!(down.abs_change(), 15);
+    /// ```
+    pub fn abs_change(&self) -> u128 {
+        self.before.abs_diff(self.after)
+    }
+}
+
 /// Net movement of the published liability total between two snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SumNetChange {
@@ -104,6 +120,29 @@ impl SumDiff {
     /// Number of accounts that were added, removed or changed.
     pub fn len(&self) -> usize {
         self.added.len() + self.removed.len() + self.changed.len()
+    }
+
+    /// The changed account whose balance moved the most, up or down. Ties go
+    /// to the lowest account id. `None` when no balance changed.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([1u8; 32], 45), SumLeaf::new([2u8; 32], 100)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.largest_change().unwrap().account_id, [2u8; 32]);
+    /// ```
+    pub fn largest_change(&self) -> Option<&SumAmountChange> {
+        // `changed` is sorted by id, so keeping the first maximum breaks ties low.
+        let mut best: Option<&SumAmountChange> = None;
+        for change in &self.changed {
+            match best {
+                Some(current) if current.abs_change() >= change.abs_change() => {}
+                _ => best = Some(change),
+            }
+        }
+        best
     }
 
     /// How far the published liability total moved.
