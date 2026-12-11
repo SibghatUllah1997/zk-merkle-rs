@@ -240,6 +240,8 @@ pub struct SumDiffLimits {
     pub max_added: Option<usize>,
     /// Largest rise in the liability total that is still accepted.
     pub max_net_increase: Option<u128>,
+    /// Largest move, up or down, that any one account's balance may make.
+    pub max_account_change: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -273,6 +275,15 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// One account's balance moved by more than allowed.
+    AccountChangeTooLarge {
+        /// The account with the biggest move (lowest id if several tie).
+        account_id: AccountId,
+        /// How far its balance moved.
+        change: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -290,13 +301,25 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::NetIncreaseTooLarge { increase, max } => {
                 write!(f, "total rose by {increase}, limit is {max}")
             }
+            SumDiffViolation::AccountChangeTooLarge {
+                account_id,
+                change,
+                max,
+            } => {
+                write!(
+                    f,
+                    "account {} moved by {change}, limit is {max}",
+                    to_hex32(account_id)
+                )
+            }
         }
     }
 }
 
 impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
-    /// (removed accounts, net decrease, added accounts, net increase). Empty
+    /// (removed accounts, net decrease, added accounts, net increase, biggest
+    /// single-account move). Empty
     /// means the diff is within bounds.
     ///
     /// ```
@@ -344,6 +367,15 @@ impl SumDiff {
         {
             if increase > max {
                 found.push(SumDiffViolation::NetIncreaseTooLarge { increase, max });
+            }
+        }
+        if let (Some(max), Some(change)) = (limits.max_account_change, self.largest_change()) {
+            if change.abs_change() > max {
+                found.push(SumDiffViolation::AccountChangeTooLarge {
+                    account_id: change.account_id,
+                    change: change.abs_change(),
+                    max,
+                });
             }
         }
         found

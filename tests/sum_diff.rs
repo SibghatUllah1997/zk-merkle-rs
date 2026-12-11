@@ -271,6 +271,7 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_net_decrease: Some(0),
         max_added: Some(1),
         max_net_increase: Some(50),
+        max_account_change: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -337,4 +338,72 @@ fn largest_change_is_none_without_changed_balances() {
         .unwrap()
         .largest_change()
         .is_none());
+}
+
+#[test]
+fn account_change_limit_catches_one_big_mover_even_when_the_total_is_flat() {
+    // one account drops by 90 and another rises by 90, so the total does not move
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(1, 10), leaf(2, 100)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    let limits = SumDiffLimits {
+        max_account_change: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::AccountChangeTooLarge {
+            account_id: id(1),
+            change: 90,
+            max: 50
+        }]
+    );
+}
+
+#[test]
+fn account_change_limit_accepts_a_move_at_the_limit() {
+    let diff = diff_sum_leaves(&[leaf(1, 10)], &[leaf(1, 60)]).unwrap();
+    let at_limit = SumDiffLimits {
+        max_account_change: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_account_change: Some(49),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 1);
+}
+
+#[test]
+fn account_change_limit_ignores_added_and_removed_accounts() {
+    let diff = diff_sum_leaves(&[leaf(1, 1_000)], &[leaf(2, 1_000)]).unwrap();
+    let limits = SumDiffLimits {
+        max_account_change: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn account_change_violation_reads_clearly_and_comes_last() {
+    let before = [leaf(1, 100), leaf(9, 5)];
+    let after = [leaf(1, 10), leaf(9, 5), leaf(5, 500)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_added: Some(0),
+        max_account_change: Some(10),
+        ..SumDiffLimits::default()
+    };
+    let found = diff.check_limits(&limits);
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0].to_string(), "1 accounts added, limit is 0");
+    assert_eq!(
+        found[1].to_string(),
+        format!(
+            "account {} moved by 90, limit is 10",
+            "00".repeat(31) + "01"
+        )
+    );
 }

@@ -1430,6 +1430,7 @@ fn run_sum_diff(
             max_net_decrease: cli_limits.max_net_decrease,
             max_added: cli_limits.max_added,
             max_net_increase: cli_limits.max_net_increase,
+            max_account_change: None,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {
