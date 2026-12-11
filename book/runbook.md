@@ -227,7 +227,23 @@ report and exit exactly like the limits above, with lines such as
 `limit_exceeded=total rose by 12000, limit is 10000`. A snapshot that only
 shrinks never trips a growth limit, and one that only grows never trips a
 shrink limit. When several limits are broken they are listed in a fixed order:
-removed, net decrease, added, net increase.
+removed, net decrease, added, net increase, account change.
+
+Totals can hide a lot. If one account loses 90 and another gains 90, the total
+does not move and none of the limits above fire. For that, cap the biggest
+move of any single balance:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-account-change 5000
+```
+
+`--max-account-change <amount>` looks at the accounts that exist in both
+snapshots and fails if any balance went up or down by more than the amount. It
+names the account with the biggest move, for example
+`limit_exceeded=account <64 hex digits> moved by 9000, limit is 5000`. Added and removed
+accounts are not counted here; use `--max-added` and `--max-removed` for those.
+The library has `SumDiff::largest_change` and the `max_account_change` field
+of `SumDiffLimits`.
 
 For a CI log, `--summary` swaps the full listing for one line:
 

@@ -1,9 +1,14 @@
+# Changelog
+
+## 2026-12-11
+
+- `SumAmountChange::abs_change` and `SumDiff::largest_change` find the account whose balance moved the most, up or down (lowest id wins a tie). `SumDiffLimits` gains `max_account_change`, checked last, with the new `AccountChangeTooLarge` violation.
+- `merkle sum-diff --max-account-change <amount>` prints the diff, adds a `limit_exceeded=account <id> moved by <n>, limit is <m>` line and exits 1. It catches swaps that leave the total flat, and ignores added and removed accounts.
+
 ## 2026-12-10
 
 - `SumDiffLimits` gains `max_added` and `max_net_increase`, the mirror of the removed and net-decrease limits. `SumDiff::check_limits` now lists broken limits as removed, net decrease, added, then net increase, using the new `TooManyAdded` and `NetIncreaseTooLarge` violations.
 - `merkle sum-diff --max-added <n> --max-net-increase <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2, and a shrinking snapshot never trips a growth limit.
-
-# Changelog
 
 ## 2026-12-09
 
