@@ -504,3 +504,21 @@ pub fn sum_diff_summary(diff: &SumDiff) -> String {
         net
     )
 }
+
+/// Split of the changed accounts in a snapshot diff by direction, for logs.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_directions, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([1u8; 32], 45), SumLeaf::new([2u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(sum_diff_directions(&diff), "increased=1 decreased=1");
+/// ```
+pub fn sum_diff_directions(diff: &SumDiff) -> String {
+    format!(
+        "increased={} decreased={}",
+        diff.increased_count(),
+        diff.decreased_count()
+    )
+}

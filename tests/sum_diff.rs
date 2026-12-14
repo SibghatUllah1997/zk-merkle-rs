@@ -1,9 +1,9 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange,
-    SumChangeDirection, SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange,
-    SumOverflow,
+    diff_sum_leaves, sum_diff_directions, sum_diff_summary, sum_diff_to_text, MerkleSumTree,
+    SumAmountChange, SumChangeDirection, SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf,
+    SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -457,4 +457,19 @@ fn direction_counts_are_zero_without_changed_balances() {
     let empty = diff_sum_leaves(&[], &[]).unwrap();
     assert_eq!(empty.increased_count(), 0);
     assert_eq!(empty.decreased_count(), 0);
+}
+
+#[test]
+fn directions_line_counts_rises_and_falls() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50)];
+    let after = [leaf(1, 20), leaf(2, 60), leaf(3, 51)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(sum_diff_directions(&diff), "increased=2 decreased=1");
+}
+
+#[test]
+fn directions_line_is_all_zero_for_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(sum_diff_directions(&diff), "increased=0 decreased=0");
 }
