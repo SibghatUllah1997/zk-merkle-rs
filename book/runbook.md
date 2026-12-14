@@ -257,6 +257,20 @@ cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --
 `limit_exceeded` lines and the command exits 1. The library function is
 `sum_diff_summary`.
 
+The count of changed accounts does not say which way they went. `--directions` adds that split:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --directions
+# ...
+# increased=3 decreased=2
+```
+
+The line `increased=<n> decreased=<n>` counts the accounts whose balance went up and
+down. It follows the full diff, or the summary line when `--summary` is used, and comes
+before any `limit_exceeded` lines. Added and removed accounts are not counted. The library
+functions are `sum_diff_directions`, `SumDiff::increased_count` and
+`SumDiff::decreased_count`.
+
 ## Solvency check against your own snapshot
 
 ```bash

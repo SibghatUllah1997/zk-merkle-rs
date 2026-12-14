@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-14
+
+- `SumAmountChange::direction` says whether a changed balance rose, fell or stayed the same, and `SumDiff::increased_count` / `decreased_count` count each side. `sum_diff_directions` formats them as `increased=<n> decreased=<n>`. All are exported from the crate root.
+- `merkle sum-diff --directions` adds that line after the full diff or the `--summary` line, and before any `limit_exceeded` lines. Limits behave as before.
+
 ## 2026-12-11
 
 - `SumAmountChange::abs_change` and `SumDiff::largest_change` find the account whose balance moved the most, up or down (lowest id wins a tie). `SumDiffLimits` gains `max_account_change`, checked last, with the new `AccountChangeTooLarge` violation.

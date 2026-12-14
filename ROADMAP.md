@@ -128,3 +128,4 @@ not rebuild a tree, so it works on unsorted exports too.
 62. [x] Add a one-line `--summary` view of a snapshot diff for `sum-diff` and CI logs (2026-12-09)
 63. [x] Add growth limits to `sum-diff` so a jump in new accounts or in the liability total can fail the command (2026-12-10)
 64. [x] Add a per-account change limit to `sum-diff` so one balance jumping or crashing can fail the command even when the total is flat (2026-12-11)
+65. [x] Add `--directions` to `sum-diff` so the changed accounts are split into balances that rose and balances that fell (2026-12-14)
