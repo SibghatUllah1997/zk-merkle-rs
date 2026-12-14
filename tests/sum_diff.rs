@@ -2,7 +2,8 @@
 
 use merkle_tree::sum::{
     diff_sum_leaves, sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange,
-    SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
+    SumChangeDirection, SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange,
+    SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -406,4 +407,54 @@ fn account_change_violation_reads_clearly_and_comes_last() {
             "00".repeat(31) + "01"
         )
     );
+}
+
+#[test]
+fn direction_tells_a_rise_from_a_fall() {
+    let up = SumAmountChange {
+        account_id: id(1),
+        before: 10,
+        after: 25,
+    };
+    let down = SumAmountChange {
+        account_id: id(1),
+        before: 25,
+        after: 10,
+    };
+    let same = SumAmountChange {
+        account_id: id(1),
+        before: 7,
+        after: 7,
+    };
+    assert_eq!(up.direction(), SumChangeDirection::Increased);
+    assert_eq!(down.direction(), SumChangeDirection::Decreased);
+    assert_eq!(same.direction(), SumChangeDirection::Unchanged);
+}
+
+#[test]
+fn increased_and_decreased_counts_split_the_changed_accounts() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50), leaf(4, 5)];
+    let after = [
+        leaf(1, 20),
+        leaf(2, 60),
+        leaf(3, 51),
+        leaf(4, 5),
+        leaf(5, 9),
+    ];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.changed.len(), 3);
+    assert_eq!(diff.increased_count(), 2);
+    assert_eq!(diff.decreased_count(), 1);
+}
+
+#[test]
+fn direction_counts_are_zero_without_changed_balances() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 3)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_count(), 0);
+    assert_eq!(diff.decreased_count(), 0);
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert_eq!(empty.increased_count(), 0);
+    assert_eq!(empty.decreased_count(), 0);
 }

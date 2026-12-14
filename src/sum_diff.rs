@@ -10,6 +10,17 @@ pub struct SumAmountChange {
     pub after: u128,
 }
 
+/// Which way one account's balance moved between two snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SumChangeDirection {
+    /// The later balance is larger.
+    Increased,
+    /// The later balance is smaller.
+    Decreased,
+    /// Both balances are equal. A diff never lists such an account as changed.
+    Unchanged,
+}
+
 impl SumAmountChange {
     /// How far the balance moved, whichever way it went.
     ///
@@ -23,6 +34,24 @@ impl SumAmountChange {
     /// ```
     pub fn abs_change(&self) -> u128 {
         self.before.abs_diff(self.after)
+    }
+
+    /// Which way the balance moved.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{SumAmountChange, SumChangeDirection};
+    ///
+    /// let up = SumAmountChange { account_id: [1u8; 32], before: 10, after: 25 };
+    /// assert_eq!(up.direction(), SumChangeDirection::Increased);
+    /// ```
+    pub fn direction(&self) -> SumChangeDirection {
+        if self.after > self.before {
+            SumChangeDirection::Increased
+        } else if self.after < self.before {
+            SumChangeDirection::Decreased
+        } else {
+            SumChangeDirection::Unchanged
+        }
     }
 }
 
@@ -120,6 +149,23 @@ impl SumDiff {
     /// Number of accounts that were added, removed or changed.
     pub fn len(&self) -> usize {
         self.added.len() + self.removed.len() + self.changed.len()
+    }
+
+    /// How many changed accounts gained balance.
+    pub fn increased_count(&self) -> usize {
+        self.count_direction(SumChangeDirection::Increased)
+    }
+
+    /// How many changed accounts lost balance.
+    pub fn decreased_count(&self) -> usize {
+        self.count_direction(SumChangeDirection::Decreased)
+    }
+
+    fn count_direction(&self, direction: SumChangeDirection) -> usize {
+        self.changed
+            .iter()
+            .filter(|change| change.direction() == direction)
+            .count()
     }
 
     /// The changed account whose balance moved the most, up or down. Ties go
