@@ -1184,3 +1184,101 @@ fn sum_diff_without_directions_prints_no_directions_line() {
     assert!(out.status.success());
     assert!(!String::from_utf8_lossy(&out.stdout).contains("increased="));
 }
+
+#[test]
+fn sum_diff_flows_follows_the_full_diff() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-flow-old.csv",
+        &[(1, 100), (2, 10), (3, 5)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-flow-new.csv",
+        &[(1, 10), (2, 60), (3, 51)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--flows",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with("kind=sum-diff\n"), "{stdout}");
+    assert!(stdout.ends_with("inflow=96 outflow=90\n"), "{stdout}");
+}
+
+#[test]
+fn sum_diff_flows_follows_the_summary_line() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-flow-sum-old.csv",
+        &[(1, 100), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-flow-sum-new.csv",
+        &[(1, 40), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--flows",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim_end(),
+        "added=0 removed=0 changed=1 unchanged=1 net=-60\ninflow=0 outflow=60"
+    );
+}
+
+#[test]
+fn sum_diff_flows_comes_after_directions_and_before_limits() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-flow-limit-old.csv", &[(1, 100)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-flow-limit-new.csv", &[(1, 10)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--directions",
+            "--flows",
+            "--max-account-change",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = stderr.trim_end().lines().collect();
+    assert_eq!(lines.len(), 4, "{stderr}");
+    assert_eq!(lines[1], "increased=0 decreased=1");
+    assert_eq!(lines[2], "inflow=0 outflow=90");
+    assert!(lines[3].starts_with("limit_exceeded=account "), "{stderr}");
+}
+
+#[test]
+fn sum_diff_without_flows_prints_no_flows_line() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-flow-off-old.csv", &[(1, 100)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-flow-off-new.csv", &[(1, 10)]);
+    let out = merkle()
+        .args(["sum-diff", old.to_str().unwrap(), new.to_str().unwrap()])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("inflow="));
+}
