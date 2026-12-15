@@ -45,12 +45,10 @@ impl SumAmountChange {
     /// assert_eq!(up.direction(), SumChangeDirection::Increased);
     /// ```
     pub fn direction(&self) -> SumChangeDirection {
-        if self.after > self.before {
-            SumChangeDirection::Increased
-        } else if self.after < self.before {
-            SumChangeDirection::Decreased
-        } else {
-            SumChangeDirection::Unchanged
+        match self.after.cmp(&self.before) {
+            core::cmp::Ordering::Greater => SumChangeDirection::Increased,
+            core::cmp::Ordering::Less => SumChangeDirection::Decreased,
+            core::cmp::Ordering::Equal => SumChangeDirection::Unchanged,
         }
     }
 }
@@ -161,11 +159,44 @@ impl SumDiff {
         self.count_direction(SumChangeDirection::Decreased)
     }
 
+    /// How much the risen balances increased, added together.
+    ///
+    /// Added and removed accounts are ignored. For a well-formed diff the
+    /// total cannot overflow `u128`, because it cannot exceed `total_after`.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([1u8; 32], 55), SumLeaf::new([2u8; 32], 5)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.increased_total(), 15);
+    /// assert_eq!(diff.decreased_total(), 5);
+    /// ```
+    pub fn increased_total(&self) -> u128 {
+        self.total_direction(SumChangeDirection::Increased)
+    }
+
+    /// How much the fallen balances decreased, added together.
+    ///
+    /// Added and removed accounts are ignored. For a well-formed diff the
+    /// total cannot overflow `u128`, because it cannot exceed `total_before`.
+    pub fn decreased_total(&self) -> u128 {
+        self.total_direction(SumChangeDirection::Decreased)
+    }
+
     fn count_direction(&self, direction: SumChangeDirection) -> usize {
         self.changed
             .iter()
             .filter(|change| change.direction() == direction)
             .count()
+    }
+
+    fn total_direction(&self, direction: SumChangeDirection) -> u128 {
+        self.changed
+            .iter()
+            .filter(|change| change.direction() == direction)
+            .fold(0u128, |acc, change| acc.saturating_add(change.abs_change()))
     }
 
     /// The changed account whose balance moved the most, up or down. Ties go
@@ -193,12 +224,14 @@ impl SumDiff {
 
     /// How far the published liability total moved.
     pub fn net_change(&self) -> SumNetChange {
-        if self.total_after > self.total_before {
-            SumNetChange::Increase(self.total_after - self.total_before)
-        } else if self.total_after < self.total_before {
-            SumNetChange::Decrease(self.total_before - self.total_after)
-        } else {
-            SumNetChange::Unchanged
+        match self.total_after.cmp(&self.total_before) {
+            core::cmp::Ordering::Greater => {
+                SumNetChange::Increase(self.total_after - self.total_before)
+            }
+            core::cmp::Ordering::Less => {
+                SumNetChange::Decrease(self.total_before - self.total_after)
+            }
+            core::cmp::Ordering::Equal => SumNetChange::Unchanged,
         }
     }
 }

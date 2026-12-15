@@ -473,3 +473,40 @@ fn directions_line_is_all_zero_for_identical_snapshots() {
     let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
     assert_eq!(sum_diff_directions(&diff), "increased=0 decreased=0");
 }
+
+#[test]
+fn increased_and_decreased_totals_sum_the_moved_amounts() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50), leaf(4, 5)];
+    let after = [
+        leaf(1, 20),
+        leaf(2, 60),
+        leaf(3, 51),
+        leaf(4, 5),
+        leaf(5, 9),
+    ];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 51);
+    assert_eq!(diff.decreased_total(), 80);
+}
+
+#[test]
+fn flow_totals_are_zero_without_changed_balances() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 3)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 0);
+    assert_eq!(diff.decreased_total(), 0);
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert_eq!(empty.increased_total(), 0);
+    assert_eq!(empty.decreased_total(), 0);
+}
+
+#[test]
+fn a_flat_total_can_still_have_inflow_and_outflow() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_total(), 10);
+    assert_eq!(diff.decreased_total(), 10);
+}
