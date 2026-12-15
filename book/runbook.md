@@ -271,6 +271,21 @@ before any `limit_exceeded` lines. Added and removed accounts are not counted. T
 functions are `sum_diff_directions`, `SumDiff::increased_count` and
 `SumDiff::decreased_count`.
 
+Counts do not say how much value moved. `--flows` adds that:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --flows
+# ...
+# inflow=400 outflow=120
+```
+
+The line `inflow=<n> outflow=<n>` is the sum of the risen balances and the sum
+of the fallen ones. It follows `--directions` when both flags are set, and
+still comes before any `limit_exceeded` lines. Added and removed accounts are
+not included, so two accounts swapping the same amount print equal inflow and
+outflow even when `net=0`. The library functions are `sum_diff_flows`,
+`SumDiff::increased_total` and `SumDiff::decreased_total`.
+
 ## Solvency check against your own snapshot
 
 ```bash

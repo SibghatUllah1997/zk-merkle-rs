@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-15
+
+- `SumDiff::increased_total` and `decreased_total` add up how far risen and fallen balances moved. `sum_diff_flows` prints that as `inflow=<n> outflow=<n>`. Added and removed accounts are ignored, so a swap that leaves the published total flat still shows matching inflow and outflow.
+- `merkle sum-diff --flows` adds that line after the full diff or the `--summary` line, after `--directions` when both are set, and before any `limit_exceeded` lines. Limits behave as before.
+
 ## 2026-12-14
 
 - `SumAmountChange::direction` says whether a changed balance rose, fell or stayed the same, and `SumDiff::increased_count` / `decreased_count` count each side. `sum_diff_directions` formats them as `increased=<n> decreased=<n>`. All are exported from the crate root.

@@ -129,3 +129,5 @@ not rebuild a tree, so it works on unsorted exports too.
 63. [x] Add growth limits to `sum-diff` so a jump in new accounts or in the liability total can fail the command (2026-12-10)
 64. [x] Add a per-account change limit to `sum-diff` so one balance jumping or crashing can fail the command even when the total is flat (2026-12-11)
 65. [x] Add `--directions` to `sum-diff` so the changed accounts are split into balances that rose and balances that fell (2026-12-14)
+66. [x] Add inflow and outflow totals for changed accounts in a snapshot diff (2026-12-15)
+67. [x] Add `--flows` to `sum-diff` so those totals print as `inflow` and `outflow` (2026-12-15)
