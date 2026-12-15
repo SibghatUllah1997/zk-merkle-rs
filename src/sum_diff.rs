@@ -555,3 +555,24 @@ pub fn sum_diff_directions(diff: &SumDiff) -> String {
         diff.decreased_count()
     )
 }
+
+/// How much value moved up versus down among changed accounts, for logs.
+///
+/// Added and removed accounts are not included. A swap of two balances
+/// shows as equal inflow and outflow even when the published total is flat.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_flows, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([1u8; 32], 55), SumLeaf::new([2u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(sum_diff_flows(&diff), "inflow=15 outflow=5");
+/// ```
+pub fn sum_diff_flows(diff: &SumDiff) -> String {
+    format!(
+        "inflow={} outflow={}",
+        diff.increased_total(),
+        diff.decreased_total()
+    )
+}

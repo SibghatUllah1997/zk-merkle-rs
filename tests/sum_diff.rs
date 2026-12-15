@@ -1,9 +1,9 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_directions, sum_diff_summary, sum_diff_to_text, MerkleSumTree,
-    SumAmountChange, SumChangeDirection, SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf,
-    SumNetChange, SumOverflow,
+    diff_sum_leaves, sum_diff_directions, sum_diff_flows, sum_diff_summary, sum_diff_to_text,
+    MerkleSumTree, SumAmountChange, SumChangeDirection, SumDiffError, SumDiffLimits,
+    SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -509,4 +509,19 @@ fn a_flat_total_can_still_have_inflow_and_outflow() {
     assert_eq!(diff.net_change(), SumNetChange::Unchanged);
     assert_eq!(diff.increased_total(), 10);
     assert_eq!(diff.decreased_total(), 10);
+}
+
+#[test]
+fn flows_line_prints_inflow_and_outflow() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50)];
+    let after = [leaf(1, 20), leaf(2, 60), leaf(3, 51)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(sum_diff_flows(&diff), "inflow=51 outflow=80");
+}
+
+#[test]
+fn flows_line_is_all_zero_for_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(sum_diff_flows(&diff), "inflow=0 outflow=0");
 }
