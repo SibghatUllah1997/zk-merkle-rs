@@ -273,6 +273,8 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_added: Some(1),
         max_net_increase: Some(50),
         max_account_change: None,
+        max_inflow: None,
+        max_outflow: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -524,4 +526,142 @@ fn flows_line_is_all_zero_for_identical_snapshots() {
     let leaves = [leaf(1, 40), leaf(2, 10)];
     let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
     assert_eq!(sum_diff_flows(&diff), "inflow=0 outflow=0");
+}
+
+#[test]
+fn inflow_limit_catches_a_reallocation_even_when_the_total_is_flat() {
+    // one account drops by 90 and another rises by 90, so the total does not move
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(1, 10), leaf(2, 100)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    let limits = SumDiffLimits {
+        max_inflow: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::InflowTooLarge {
+            inflow: 90,
+            max: 50
+        }]
+    );
+}
+
+#[test]
+fn outflow_limit_catches_a_reallocation_even_when_the_total_is_flat() {
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(1, 10), leaf(2, 100)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_outflow: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::OutflowTooLarge {
+            outflow: 90,
+            max: 50
+        }]
+    );
+}
+
+#[test]
+fn flow_limits_accept_a_move_at_the_limit() {
+    let diff = diff_sum_leaves(&[leaf(1, 10), leaf(2, 60)], &[leaf(1, 60), leaf(2, 10)]).unwrap();
+    assert_eq!(diff.increased_total(), 50);
+    assert_eq!(diff.decreased_total(), 50);
+    let at_limit = SumDiffLimits {
+        max_inflow: Some(50),
+        max_outflow: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_inflow: Some(49),
+        max_outflow: Some(49),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 2);
+}
+
+#[test]
+fn flow_limits_ignore_added_and_removed_accounts() {
+    let diff = diff_sum_leaves(&[leaf(1, 1_000)], &[leaf(2, 1_000)]).unwrap();
+    let limits = SumDiffLimits {
+        max_inflow: Some(0),
+        max_outflow: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn flow_limits_catch_many_small_moves_that_pass_the_account_limit() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 10), leaf(4, 10)];
+    let after = [leaf(1, 20), leaf(2, 20), leaf(3, 20), leaf(4, 20)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 40);
+    let account_only = SumDiffLimits {
+        max_account_change: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&account_only).is_empty());
+    let with_inflow = SumDiffLimits {
+        max_account_change: Some(10),
+        max_inflow: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&with_inflow),
+        vec![SumDiffViolation::InflowTooLarge {
+            inflow: 40,
+            max: 20
+        }]
+    );
+}
+
+#[test]
+fn an_inflow_limit_ignores_a_pure_fall_and_an_outflow_limit_ignores_a_pure_rise() {
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[leaf(1, 60)]).unwrap();
+    let inflow_only = SumDiffLimits {
+        max_inflow: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(drop.check_limits(&inflow_only).is_empty());
+    let rise = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 100)]).unwrap();
+    let outflow_only = SumDiffLimits {
+        max_outflow: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(rise.check_limits(&outflow_only).is_empty());
+}
+
+#[test]
+fn flow_violations_read_clearly_and_come_after_account_change() {
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(1, 10), leaf(2, 100)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_account_change: Some(50),
+        max_inflow: Some(40),
+        max_outflow: Some(40),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            format!(
+                "account {} moved by 90, limit is 50",
+                "00".repeat(31) + "01"
+            ),
+            "inflow of 90, limit is 40".to_string(),
+            "outflow of 90, limit is 40".to_string(),
+        ]
+    );
 }

@@ -321,6 +321,10 @@ pub struct SumDiffLimits {
     pub max_net_increase: Option<u128>,
     /// Largest move, up or down, that any one account's balance may make.
     pub max_account_change: Option<u128>,
+    /// Largest total rise across changed accounts that is still accepted.
+    pub max_inflow: Option<u128>,
+    /// Largest total fall across changed accounts that is still accepted.
+    pub max_outflow: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -363,6 +367,20 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// Changed balances rose by more than allowed in total.
+    InflowTooLarge {
+        /// How much the risen balances increased, added together.
+        inflow: u128,
+        /// The limit that was set.
+        max: u128,
+    },
+    /// Changed balances fell by more than allowed in total.
+    OutflowTooLarge {
+        /// How much the fallen balances decreased, added together.
+        outflow: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -391,6 +409,12 @@ impl core::fmt::Display for SumDiffViolation {
                     to_hex32(account_id)
                 )
             }
+            SumDiffViolation::InflowTooLarge { inflow, max } => {
+                write!(f, "inflow of {inflow}, limit is {max}")
+            }
+            SumDiffViolation::OutflowTooLarge { outflow, max } => {
+                write!(f, "outflow of {outflow}, limit is {max}")
+            }
         }
     }
 }
@@ -398,8 +422,8 @@ impl core::fmt::Display for SumDiffViolation {
 impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
     /// (removed accounts, net decrease, added accounts, net increase, biggest
-    /// single-account move). Empty
-    /// means the diff is within bounds.
+    /// single-account move, inflow, outflow). Empty means the diff is within
+    /// bounds.
     ///
     /// ```
     /// use merkle_tree::{diff_sum_leaves, SumDiffLimits, SumDiffViolation, SumLeaf};
@@ -455,6 +479,18 @@ impl SumDiff {
                     change: change.abs_change(),
                     max,
                 });
+            }
+        }
+        if let Some(max) = limits.max_inflow {
+            let inflow = self.increased_total();
+            if inflow > max {
+                found.push(SumDiffViolation::InflowTooLarge { inflow, max });
+            }
+        }
+        if let Some(max) = limits.max_outflow {
+            let outflow = self.decreased_total();
+            if outflow > max {
+                found.push(SumDiffViolation::OutflowTooLarge { outflow, max });
             }
         }
         found
