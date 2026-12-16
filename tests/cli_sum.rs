@@ -1282,3 +1282,170 @@ fn sum_diff_without_flows_prints_no_flows_line() {
     assert!(out.status.success());
     assert!(!String::from_utf8_lossy(&out.stdout).contains("inflow="));
 }
+
+#[test]
+fn sum_diff_within_flow_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-ok-old.csv",
+        &[(1, 100), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-ok-new.csv",
+        &[(1, 40), (2, 70)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "60",
+            "--max-outflow",
+            "60",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_flow_limit_fails_even_when_the_total_is_flat() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-over-old.csv",
+        &[(1, 100), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-over-new.csv",
+        &[(1, 10), (2, 100)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "50",
+            "--max-outflow",
+            "50",
+            "--max-net-decrease",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("total_after=110"), "{stderr}");
+    assert!(
+        stderr.contains("limit_exceeded=inflow of 90, limit is 50"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("limit_exceeded=outflow of 90, limit is 50"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 2, "{stderr}");
+}
+
+#[test]
+fn sum_diff_flow_limits_follow_the_summary_line() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-flowlim-sum-old.csv", &[(1, 5)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-flowlim-sum-new.csv", &[(1, 500)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--max-inflow",
+            "100",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=0 removed=0 changed=1 unchanged=0 net=+495\nlimit_exceeded=inflow of 495, limit is 100"
+    );
+}
+
+#[test]
+fn sum_diff_flow_limits_ignore_added_and_removed_accounts() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-flowlim-skip-old.csv", &[(1, 1_000)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-flowlim-skip-new.csv", &[(2, 1_000)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "0",
+            "--max-outflow",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_flow_limits_catch_many_small_moves() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-many-old.csv",
+        &[(1, 10), (2, 10), (3, 10), (4, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-flowlim-many-new.csv",
+        &[(1, 20), (2, 20), (3, 20), (4, 20)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-account-change",
+            "10",
+            "--max-inflow",
+            "20",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=inflow of 40, limit is 20"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_flow_limit_that_is_not_a_number() {
+    for flag in ["--max-inflow", "--max-outflow"] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+}

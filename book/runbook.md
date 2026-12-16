@@ -227,7 +227,7 @@ report and exit exactly like the limits above, with lines such as
 `limit_exceeded=total rose by 12000, limit is 10000`. A snapshot that only
 shrinks never trips a growth limit, and one that only grows never trips a
 shrink limit. When several limits are broken they are listed in a fixed order:
-removed, net decrease, added, net increase, account change.
+removed, net decrease, added, net increase, account change, inflow, outflow.
 
 Totals can hide a lot. If one account loses 90 and another gains 90, the total
 does not move and none of the limits above fire. For that, cap the biggest
@@ -244,6 +244,20 @@ names the account with the biggest move, for example
 accounts are not counted here; use `--max-added` and `--max-removed` for those.
 The library has `SumDiff::largest_change` and the `max_account_change` field
 of `SumDiffLimits`.
+
+Many small moves can still shuffle a lot of value while every single account
+stays under that cap. `--max-inflow` and `--max-outflow` look at the same
+changed accounts and cap how much they rose or fell in total:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-inflow 10000 --max-outflow 10000
+```
+
+They fail with lines such as `limit_exceeded=inflow of 12000, limit is 10000`
+and `limit_exceeded=outflow of 15000, limit is 10000`. Added and removed
+accounts are ignored here too. A snapshot whose published total is flat can
+still trip them when existing balances are reallocated. The library fields
+are `max_inflow` and `max_outflow` on `SumDiffLimits`.
 
 For a CI log, `--summary` swaps the full listing for one line:
 

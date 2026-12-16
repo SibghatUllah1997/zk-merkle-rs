@@ -131,3 +131,5 @@ not rebuild a tree, so it works on unsorted exports too.
 65. [x] Add `--directions` to `sum-diff` so the changed accounts are split into balances that rose and balances that fell (2026-12-14)
 66. [x] Add inflow and outflow totals for changed accounts in a snapshot diff (2026-12-15)
 67. [x] Add `--flows` to `sum-diff` so those totals print as `inflow` and `outflow` (2026-12-15)
+68. [x] Add inflow and outflow limits so a large reallocation of existing balances can fail even when the published total is flat (2026-12-16)
+69. [x] Add `--max-inflow` and `--max-outflow` to `sum-diff` (2026-12-16)

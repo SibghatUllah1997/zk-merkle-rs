@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-16
+
+- `SumDiffLimits` gains `max_inflow` and `max_outflow`, checked after the per-account move. They fail when changed balances rise or fall too much in total, even if the published total is flat and no single account trips `max_account_change`. Added and removed accounts are ignored.
+- `merkle sum-diff --max-inflow <amount> --max-outflow <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-15
 
 - `SumDiff::increased_total` and `decreased_total` add up how far risen and fallen balances moved. `sum_diff_flows` prints that as `inflow=<n> outflow=<n>`. Added and removed accounts are ignored, so a swap that leaves the published total flat still shows matching inflow and outflow.
