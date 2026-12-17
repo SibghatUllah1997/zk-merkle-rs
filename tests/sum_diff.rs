@@ -665,3 +665,75 @@ fn flow_violations_read_clearly_and_come_after_account_change() {
         ]
     );
 }
+
+#[test]
+fn added_and_removed_totals_sum_the_account_amounts() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let after = [leaf(2, 25), leaf(3, 5), leaf(4, 7)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added, vec![leaf(4, 7)]);
+    assert_eq!(diff.removed, vec![leaf(1, 40)]);
+    assert_eq!(diff.added_total(), 7);
+    assert_eq!(diff.removed_total(), 40);
+}
+
+#[test]
+fn added_and_removed_totals_are_zero_without_opens_or_closes() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added_total(), 0);
+    assert_eq!(diff.removed_total(), 0);
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert_eq!(empty.added_total(), 0);
+    assert_eq!(empty.removed_total(), 0);
+}
+
+#[test]
+fn a_flat_total_can_still_churn_through_added_and_removed_accounts() {
+    // one account of 1000 is replaced by another of 1000, so the total and
+    // the changed-balance flows are both flat
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_total(), 0);
+    assert_eq!(diff.decreased_total(), 0);
+    assert_eq!(diff.added_total(), 1_000);
+    assert_eq!(diff.removed_total(), 1_000);
+}
+
+#[test]
+fn several_opens_and_closes_add_up() {
+    let before = [leaf(1, 10), leaf(2, 20), leaf(3, 30)];
+    let after = [leaf(3, 30), leaf(4, 7), leaf(5, 8)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added_total(), 15);
+    assert_eq!(diff.removed_total(), 30);
+}
+
+#[test]
+fn published_totals_equal_adds_removes_and_changed_flows() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let after = [leaf(2, 25), leaf(4, 7), leaf(5, 1)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added_total(), 8);
+    assert_eq!(diff.removed_total(), 45);
+    assert_eq!(diff.increased_total(), 15);
+    assert_eq!(diff.decreased_total(), 0);
+    assert_eq!(
+        diff.total_before + diff.added_total() + diff.increased_total(),
+        diff.total_after + diff.removed_total() + diff.decreased_total()
+    );
+}
+
+#[test]
+fn an_empty_side_puts_every_amount_into_added_or_removed() {
+    let leaves = [leaf(1, 4), leaf(2, 6)];
+    let grown = diff_sum_leaves(&[], &leaves).unwrap();
+    assert_eq!(grown.added_total(), 10);
+    assert_eq!(grown.removed_total(), 0);
+    let shrunk = diff_sum_leaves(&leaves, &[]).unwrap();
+    assert_eq!(shrunk.added_total(), 0);
+    assert_eq!(shrunk.removed_total(), 10);
+}

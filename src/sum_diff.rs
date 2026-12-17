@@ -185,6 +185,40 @@ impl SumDiff {
         self.total_direction(SumChangeDirection::Decreased)
     }
 
+    /// How much value the later snapshot holds in accounts that were not
+    /// in the earlier one.
+    ///
+    /// Changed balances are ignored. For a well-formed diff the total cannot
+    /// overflow `u128`, because it cannot exceed `total_after`.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([2u8; 32], 10), SumLeaf::new([3u8; 32], 5)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.added_total(), 5);
+    /// assert_eq!(diff.removed_total(), 40);
+    /// ```
+    pub fn added_total(&self) -> u128 {
+        Self::leaf_amount_total(&self.added)
+    }
+
+    /// How much value the earlier snapshot held in accounts that are gone
+    /// from the later one.
+    ///
+    /// Changed balances are ignored. For a well-formed diff the total cannot
+    /// overflow `u128`, because it cannot exceed `total_before`.
+    pub fn removed_total(&self) -> u128 {
+        Self::leaf_amount_total(&self.removed)
+    }
+
+    fn leaf_amount_total(leaves: &[SumLeaf]) -> u128 {
+        leaves
+            .iter()
+            .fold(0u128, |acc, leaf| acc.saturating_add(leaf.amount))
+    }
+
     fn count_direction(&self, direction: SumChangeDirection) -> usize {
         self.changed
             .iter()
