@@ -646,3 +646,25 @@ pub fn sum_diff_flows(diff: &SumDiff) -> String {
         diff.decreased_total()
     )
 }
+
+/// How much value appeared or disappeared with new and dropped accounts.
+///
+/// Changed balances are not included. Replacing one account with another of
+/// the same size shows matching amounts even when the published total and
+/// the flow totals are flat.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_churn, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([2u8; 32], 10), SumLeaf::new([3u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(sum_diff_churn(&diff), "added_amount=5 removed_amount=40");
+/// ```
+pub fn sum_diff_churn(diff: &SumDiff) -> String {
+    format!(
+        "added_amount={} removed_amount={}",
+        diff.added_total(),
+        diff.removed_total()
+    )
+}

@@ -1,9 +1,9 @@
 //! Comparing two proof-of-reserves snapshots.
 
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_directions, sum_diff_flows, sum_diff_summary, sum_diff_to_text,
-    MerkleSumTree, SumAmountChange, SumChangeDirection, SumDiffError, SumDiffLimits,
-    SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
+    diff_sum_leaves, sum_diff_churn, sum_diff_directions, sum_diff_flows, sum_diff_summary,
+    sum_diff_to_text, MerkleSumTree, SumAmountChange, SumChangeDirection, SumDiffError,
+    SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -736,4 +736,31 @@ fn an_empty_side_puts_every_amount_into_added_or_removed() {
     let shrunk = diff_sum_leaves(&leaves, &[]).unwrap();
     assert_eq!(shrunk.added_total(), 0);
     assert_eq!(shrunk.removed_total(), 10);
+}
+
+#[test]
+fn churn_line_prints_added_and_removed_amounts() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let after = [leaf(2, 25), leaf(4, 7), leaf(5, 1)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(sum_diff_churn(&diff), "added_amount=8 removed_amount=45");
+}
+
+#[test]
+fn churn_line_is_all_zero_for_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(sum_diff_churn(&diff), "added_amount=0 removed_amount=0");
+}
+
+#[test]
+fn churn_line_catches_a_replacement_that_flows_miss() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(sum_diff_flows(&diff), "inflow=0 outflow=0");
+    assert_eq!(
+        sum_diff_churn(&diff),
+        "added_amount=1000 removed_amount=1000"
+    );
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-17
+
+- `SumDiff::added_total` and `removed_total` add up the balances of accounts that appeared or disappeared. `sum_diff_churn` prints that as `added_amount=<n> removed_amount=<n>`. Changed balances are ignored, so replacing one account with another of the same size still shows matching amounts even when the published total and the flow totals are flat.
+- `merkle sum-diff --churn` adds that line after the full diff or the `--summary` line, after `--flows` when both are set, and before any `limit_exceeded` lines. Limits behave as before.
+
 ## 2026-12-16
 
 - `SumDiffLimits` gains `max_inflow` and `max_outflow`, checked after the per-account move. They fail when changed balances rise or fall too much in total, even if the published total is flat and no single account trips `max_account_change`. Added and removed accounts are ignored.

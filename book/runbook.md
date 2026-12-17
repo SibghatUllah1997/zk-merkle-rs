@@ -300,6 +300,23 @@ not included, so two accounts swapping the same amount print equal inflow and
 outflow even when `net=0`. The library functions are `sum_diff_flows`,
 `SumDiff::increased_total` and `SumDiff::decreased_total`.
 
+Those flow totals miss a closed account that is replaced by a new one. `--churn`
+adds the amounts of the accounts that appeared or disappeared:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --churn
+# ...
+# added_amount=250 removed_amount=250
+```
+
+The line `added_amount=<n> removed_amount=<n>` is the sum of new-account
+balances and the sum of dropped-account balances. It follows `--flows` when
+both flags are set, and still comes before any `limit_exceeded` lines. Changed
+balances are not included, so replacing one account with another of the same
+size prints matching amounts even when `net=0` and `inflow=0 outflow=0`. The
+library functions are `sum_diff_churn`, `SumDiff::added_total` and
+`SumDiff::removed_total`.
+
 ## Solvency check against your own snapshot
 
 ```bash

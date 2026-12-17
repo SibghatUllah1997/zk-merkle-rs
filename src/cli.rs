@@ -41,6 +41,7 @@ pub enum Command {
         summary: bool,
         directions: bool,
         flows: bool,
+        churn: bool,
     },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
     SumProve {
@@ -273,7 +274,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--summary] [--directions] [--flows]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--summary] [--directions] [--flows] [--churn]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -295,6 +296,7 @@ pub fn usage() -> &'static str {
         "sum-diff --summary prints one line (added, removed, changed, unchanged, net) instead of every account.\n",
         "sum-diff --directions adds a line saying how many changed balances rose and how many fell.\n",
         "sum-diff --flows adds a line with how much value those risen and fallen balances moved.\n",
+        "sum-diff --churn adds a line with how much value appeared or disappeared with new and dropped accounts.\n",
         "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
@@ -517,6 +519,7 @@ where
     let mut summary = false;
     let mut directions = false;
     let mut flows = false;
+    let mut churn = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -533,6 +536,10 @@ where
         }
         if arg == "--flows" {
             flows = true;
+            continue;
+        }
+        if arg == "--churn" {
+            churn = true;
             continue;
         }
         if arg == "--max-removed" {
@@ -602,6 +609,7 @@ where
         summary,
         directions,
         flows,
+        churn,
     })
 }
 
@@ -1122,6 +1130,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
             summary,
             directions,
             flows,
+            churn,
         } => run_sum_diff(
             &before,
             &after,
@@ -1137,6 +1146,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
             summary,
             directions,
             flows,
+            churn,
         ),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
         Command::SumVerify {
@@ -1462,17 +1472,18 @@ fn run_sum_diff(
     summary: bool,
     directions: bool,
     flows: bool,
+    churn: bool,
 ) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (before, after, cli_limits, summary, directions, flows);
+        let _ = (before, after, cli_limits, summary, directions, flows, churn);
         Err(needs_merkle_sum("sum-diff"))
     }
     #[cfg(feature = "merkle_sum")]
     {
         use crate::sum::{
-            diff_sum_leaves, parse_sum_csv, sum_diff_directions, sum_diff_flows, sum_diff_summary,
-            sum_diff_to_text, SumDiffLimits,
+            diff_sum_leaves, parse_sum_csv, sum_diff_churn, sum_diff_directions, sum_diff_flows,
+            sum_diff_summary, sum_diff_to_text, SumDiffLimits,
         };
 
         let old = parse_sum_csv(&read_file(before)?).map_err(CliError::SumCsv)?;
@@ -1488,6 +1499,9 @@ fn run_sum_diff(
         }
         if flows {
             text.push_str(&format!("{}\n", sum_diff_flows(&diff)));
+        }
+        if churn {
+            text.push_str(&format!("{}\n", sum_diff_churn(&diff)));
         }
         let limits = SumDiffLimits {
             max_removed: cli_limits.max_removed,
@@ -1962,6 +1976,7 @@ mod tests {
                 summary: false,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
         assert!(matches!(
@@ -2008,6 +2023,7 @@ mod tests {
                 summary: false,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
     }
@@ -2029,6 +2045,7 @@ mod tests {
                 summary: true,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
         assert!(matches!(
@@ -2059,6 +2076,7 @@ mod tests {
                     summary: false,
                     directions: true,
                     flows: false,
+                    churn: false,
                 }
             );
         }
@@ -2086,6 +2104,7 @@ mod tests {
                     summary: false,
                     directions: false,
                     flows: true,
+                    churn: false,
                 }
             );
         }
@@ -2111,6 +2130,56 @@ mod tests {
                 summary: false,
                 directions: true,
                 flows: true,
+                churn: false,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_sum_diff_reads_churn_in_any_position() {
+        for argv in [
+            ["sum-diff", "--churn", "old.csv", "new.csv"],
+            ["sum-diff", "old.csv", "--churn", "new.csv"],
+            ["sum-diff", "old.csv", "new.csv", "--churn"],
+        ] {
+            assert_eq!(
+                parse_args(args(&argv)).unwrap(),
+                Command::SumDiff {
+                    before: String::from("old.csv"),
+                    after: String::from("new.csv"),
+                    max_removed: None,
+                    max_net_decrease: None,
+                    max_added: None,
+                    max_net_increase: None,
+                    max_account_change: None,
+                    max_inflow: None,
+                    max_outflow: None,
+                    summary: false,
+                    directions: false,
+                    flows: false,
+                    churn: true,
+                }
+            );
+        }
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff", "--flows", "--churn", "old.csv", "new.csv",
+            ]))
+            .unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                max_added: None,
+                max_net_increase: None,
+                max_account_change: None,
+                max_inflow: None,
+                max_outflow: None,
+                summary: false,
+                directions: false,
+                flows: true,
+                churn: true,
             }
         );
     }
@@ -2139,6 +2208,7 @@ mod tests {
                 summary: false,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
         assert!(matches!(
@@ -2177,6 +2247,7 @@ mod tests {
                 summary: false,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
         assert!(matches!(
@@ -2243,6 +2314,7 @@ mod tests {
                 summary: false,
                 directions: false,
                 flows: false,
+                churn: false,
             }
         );
     }
