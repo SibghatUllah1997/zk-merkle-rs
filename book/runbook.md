@@ -227,7 +227,8 @@ report and exit exactly like the limits above, with lines such as
 `limit_exceeded=total rose by 12000, limit is 10000`. A snapshot that only
 shrinks never trips a growth limit, and one that only grows never trips a
 shrink limit. When several limits are broken they are listed in a fixed order:
-removed, net decrease, added, net increase, account change, inflow, outflow.
+removed, net decrease, added, net increase, account change, inflow, outflow,
+added amount, removed amount.
 
 Totals can hide a lot. If one account loses 90 and another gains 90, the total
 does not move and none of the limits above fire. For that, cap the biggest
@@ -316,6 +317,23 @@ balances are not included, so replacing one account with another of the same
 size prints matching amounts even when `net=0` and `inflow=0 outflow=0`. The
 library functions are `sum_diff_churn`, `SumDiff::added_total` and
 `SumDiff::removed_total`.
+
+`--max-added` and `--max-removed` cap how many accounts appear or disappear,
+not how much value those accounts hold. Several small opens can pass the
+count cap while still moving a lot of liability. `--max-added-amount` and
+`--max-removed-amount` look at the same new and dropped accounts and cap
+those totals:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-added-amount 10000 --max-removed-amount 10000
+```
+
+They fail with lines such as `limit_exceeded=added amount of 12000, limit is 10000`
+and `limit_exceeded=removed amount of 15000, limit is 10000`. Changed balances
+are ignored here. A snapshot whose published total is flat, and whose
+inflow and outflow are zero, can still trip them when a closed account is
+replaced by a new one. The library fields are `max_added_amount` and
+`max_removed_amount` on `SumDiffLimits`.
 
 ## Solvency check against your own snapshot
 

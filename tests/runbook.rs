@@ -29,6 +29,8 @@ fn runbook_names_the_cli_commands() {
         "--churn",
         "--max-inflow",
         "--max-outflow",
+        "--max-added-amount",
+        "--max-removed-amount",
         "solvency",
         "verifyInclusionProof",
         "verifySumProof",
