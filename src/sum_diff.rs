@@ -359,6 +359,10 @@ pub struct SumDiffLimits {
     pub max_inflow: Option<u128>,
     /// Largest total fall across changed accounts that is still accepted.
     pub max_outflow: Option<u128>,
+    /// Largest total of newly appearing account balances that is still accepted.
+    pub max_added_amount: Option<u128>,
+    /// Largest total of disappearing account balances that is still accepted.
+    pub max_removed_amount: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -415,6 +419,20 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// Newly appearing accounts hold more value than allowed, added together.
+    AddedAmountTooLarge {
+        /// How much value the later snapshot holds in new accounts.
+        added: u128,
+        /// The limit that was set.
+        max: u128,
+    },
+    /// Disappearing accounts held more value than allowed, added together.
+    RemovedAmountTooLarge {
+        /// How much value the earlier snapshot held in dropped accounts.
+        removed: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -449,6 +467,12 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::OutflowTooLarge { outflow, max } => {
                 write!(f, "outflow of {outflow}, limit is {max}")
             }
+            SumDiffViolation::AddedAmountTooLarge { added, max } => {
+                write!(f, "added amount of {added}, limit is {max}")
+            }
+            SumDiffViolation::RemovedAmountTooLarge { removed, max } => {
+                write!(f, "removed amount of {removed}, limit is {max}")
+            }
         }
     }
 }
@@ -456,8 +480,8 @@ impl core::fmt::Display for SumDiffViolation {
 impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
     /// (removed accounts, net decrease, added accounts, net increase, biggest
-    /// single-account move, inflow, outflow). Empty means the diff is within
-    /// bounds.
+    /// single-account move, inflow, outflow, added amount, removed amount).
+    /// Empty means the diff is within bounds.
     ///
     /// ```
     /// use merkle_tree::{diff_sum_leaves, SumDiffLimits, SumDiffViolation, SumLeaf};
@@ -525,6 +549,18 @@ impl SumDiff {
             let outflow = self.decreased_total();
             if outflow > max {
                 found.push(SumDiffViolation::OutflowTooLarge { outflow, max });
+            }
+        }
+        if let Some(max) = limits.max_added_amount {
+            let added = self.added_total();
+            if added > max {
+                found.push(SumDiffViolation::AddedAmountTooLarge { added, max });
+            }
+        }
+        if let Some(max) = limits.max_removed_amount {
+            let removed = self.removed_total();
+            if removed > max {
+                found.push(SumDiffViolation::RemovedAmountTooLarge { removed, max });
             }
         }
         found

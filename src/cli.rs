@@ -1511,6 +1511,7 @@ fn run_sum_diff(
             max_account_change: cli_limits.max_account_change,
             max_inflow: cli_limits.max_inflow,
             max_outflow: cli_limits.max_outflow,
+            ..SumDiffLimits::default()
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {

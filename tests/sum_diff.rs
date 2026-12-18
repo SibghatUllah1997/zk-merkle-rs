@@ -275,6 +275,8 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_account_change: None,
         max_inflow: None,
         max_outflow: None,
+        max_added_amount: None,
+        max_removed_amount: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -763,4 +765,217 @@ fn churn_line_catches_a_replacement_that_flows_miss() {
         sum_diff_churn(&diff),
         "added_amount=1000 removed_amount=1000"
     );
+}
+
+#[test]
+fn added_amount_limit_catches_a_replacement_even_when_the_total_is_flat() {
+    // one account of 1000 is replaced by another of 1000, so the published
+    // total and the changed-balance flows are both flat
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_total(), 0);
+    assert_eq!(diff.decreased_total(), 0);
+    let limits = SumDiffLimits {
+        max_added_amount: Some(500),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::AddedAmountTooLarge {
+            added: 1_000,
+            max: 500
+        }]
+    );
+}
+
+#[test]
+fn removed_amount_limit_catches_a_replacement_even_when_the_total_is_flat() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_removed_amount: Some(500),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::RemovedAmountTooLarge {
+            removed: 1_000,
+            max: 500
+        }]
+    );
+}
+
+#[test]
+fn churn_amount_limits_accept_a_move_at_the_limit() {
+    let diff = diff_sum_leaves(&[leaf(1, 40), leaf(2, 10)], &[leaf(2, 10), leaf(3, 50)]).unwrap();
+    assert_eq!(diff.added_total(), 50);
+    assert_eq!(diff.removed_total(), 40);
+    let at_limit = SumDiffLimits {
+        max_added_amount: Some(50),
+        max_removed_amount: Some(40),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_added_amount: Some(49),
+        max_removed_amount: Some(39),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 2);
+}
+
+#[test]
+fn churn_amount_limits_ignore_changed_balances() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 10);
+    assert_eq!(diff.decreased_total(), 10);
+    let limits = SumDiffLimits {
+        max_added_amount: Some(0),
+        max_removed_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn added_amount_limit_catches_many_small_opens_that_pass_the_count_limit() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 8), leaf(3, 7), leaf(4, 5)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added.len(), 3);
+    assert_eq!(diff.added_total(), 20);
+    let count_only = SumDiffLimits {
+        max_added: Some(3),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&count_only).is_empty());
+    let with_amount = SumDiffLimits {
+        max_added: Some(3),
+        max_added_amount: Some(15),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&with_amount),
+        vec![SumDiffViolation::AddedAmountTooLarge { added: 20, max: 15 }]
+    );
+}
+
+#[test]
+fn removed_amount_limit_catches_many_small_closes_that_pass_the_count_limit() {
+    let before = [leaf(1, 10), leaf(2, 8), leaf(3, 7), leaf(4, 5)];
+    let after = [leaf(1, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.removed.len(), 3);
+    assert_eq!(diff.removed_total(), 20);
+    let count_only = SumDiffLimits {
+        max_removed: Some(3),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&count_only).is_empty());
+    let with_amount = SumDiffLimits {
+        max_removed: Some(3),
+        max_removed_amount: Some(15),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&with_amount),
+        vec![SumDiffViolation::RemovedAmountTooLarge {
+            removed: 20,
+            max: 15
+        }]
+    );
+}
+
+#[test]
+fn an_added_amount_limit_ignores_a_pure_close_and_a_removed_amount_limit_ignores_a_pure_open() {
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[]).unwrap();
+    let added_only = SumDiffLimits {
+        max_added_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(drop.check_limits(&added_only).is_empty());
+    let rise = diff_sum_leaves(&[], &[leaf(1, 100)]).unwrap();
+    let removed_only = SumDiffLimits {
+        max_removed_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(rise.check_limits(&removed_only).is_empty());
+}
+
+#[test]
+fn flow_limits_do_not_catch_a_replacement_that_churn_amount_limits_do() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let flow_only = SumDiffLimits {
+        max_inflow: Some(0),
+        max_outflow: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&flow_only).is_empty());
+    let with_churn = SumDiffLimits {
+        max_inflow: Some(0),
+        max_outflow: Some(0),
+        max_added_amount: Some(0),
+        max_removed_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    let found = diff.check_limits(&with_churn);
+    assert_eq!(
+        found,
+        vec![
+            SumDiffViolation::AddedAmountTooLarge {
+                added: 1_000,
+                max: 0
+            },
+            SumDiffViolation::RemovedAmountTooLarge {
+                removed: 1_000,
+                max: 0
+            },
+        ]
+    );
+}
+
+#[test]
+fn churn_amount_violations_read_clearly_and_come_after_flows() {
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(2, 100), leaf(3, 90)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_inflow: Some(50),
+        max_outflow: Some(50),
+        max_added_amount: Some(40),
+        max_removed_amount: Some(40),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            "inflow of 90, limit is 50".to_string(),
+            "added amount of 90, limit is 40".to_string(),
+            "removed amount of 100, limit is 40".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn zero_churn_amount_limits_accept_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    let limits = SumDiffLimits {
+        max_added_amount: Some(0),
+        max_removed_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
 }
