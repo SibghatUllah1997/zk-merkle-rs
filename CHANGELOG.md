@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-19
+
+- `SumDiff::largest_added` and `largest_removed` pick the new or dropped account with the biggest balance (lowest id wins a tie). `SumDiffLimits` gains `max_added_account` and `max_removed_account`, checked after the added and removed amount totals. They fail when one open or close is too large, even if those totals still pass.
+- `merkle sum-diff --max-added-account <amount> --max-removed-account <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-18
 
 - `SumDiffLimits` gains `max_added_amount` and `max_removed_amount`, checked after inflow and outflow. They fail when new or dropped accounts move too much value in total, even if the published total is flat and the flow limits pass because they ignore opens and closes. Changed balances are ignored.

@@ -1760,3 +1760,196 @@ fn help_mentions_churn_amount_limits() {
     assert!(text.contains("--max-added-amount"));
     assert!(text.contains("--max-removed-amount"));
 }
+
+#[test]
+fn sum_diff_within_per_account_churn_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-ok-old.csv",
+        &[(1, 40), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-ok-new.csv",
+        &[(2, 10), (3, 50)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-account",
+            "50",
+            "--max-removed-account",
+            "40",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_per_account_churn_limit_fails_even_when_the_totals_pass() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-acctchurn-over-old.csv", &[(1, 10)]);
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-over-new.csv",
+        &[(1, 10), (2, 12), (3, 5), (4, 3)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-amount",
+            "20",
+            "--max-added-account",
+            "10",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let whale = to_hex32(&[2u8; 32]);
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {whale} added with 12, limit is 10"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_per_account_churn_limits_follow_the_summary_and_churn_lines() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-acctchurn-sum-old.csv", &[(1, 100)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-acctchurn-sum-new.csv", &[(2, 10)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--churn",
+            "--max-added-account",
+            "5",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let added = to_hex32(&[2u8; 32]);
+    assert_eq!(
+        stderr.trim_end(),
+        format!(
+            "added=1 removed=1 changed=0 unchanged=0 net=-90\nadded_amount=10 removed_amount=100\nlimit_exceeded=account {added} added with 10, limit is 5"
+        )
+    );
+}
+
+#[test]
+fn sum_diff_per_account_churn_limits_ignore_changed_balances() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-skip-old.csv",
+        &[(1, 10), (2, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-skip-new.csv",
+        &[(1, 20), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-account",
+            "0",
+            "--max-removed-account",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_per_account_churn_limits_catch_a_flat_replacement() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-swap-old.csv",
+        &[(1, 1_000)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-acctchurn-swap-new.csv",
+        &[(2, 1_000)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-account",
+            "500",
+            "--max-removed-account",
+            "500",
+            "--max-added-amount",
+            "1000",
+            "--max-removed-amount",
+            "1000",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let added = to_hex32(&[2u8; 32]);
+    let removed = to_hex32(&[1u8; 32]);
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {added} added with 1000, limit is 500"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {removed} removed with 1000, limit is 500"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 2, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_per_account_churn_limit_that_is_not_a_number() {
+    for flag in ["--max-added-account", "--max-removed-account"] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+}
+
+#[test]
+fn help_mentions_per_account_churn_limits() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-added-account"));
+    assert!(text.contains("--max-removed-account"));
+}

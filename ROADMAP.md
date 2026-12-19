@@ -137,3 +137,5 @@ not rebuild a tree, so it works on unsorted exports too.
 71. [x] Add `--churn` to `sum-diff` so those totals print as `added_amount` and `removed_amount` (2026-12-17)
 72. [x] Add added-amount and removed-amount limits so a large appearance or disappearance of balances can fail even when the published total is flat (2026-12-18)
 73. [x] Add `--max-added-amount` and `--max-removed-amount` to `sum-diff` (2026-12-18)
+74. [x] Add per-account added and removed amount limits so one new or dropped account holding too much value can fail even when the totals pass (2026-12-19)
+75. [x] Add `--max-added-account` and `--max-removed-account` to `sum-diff` (2026-12-19)
