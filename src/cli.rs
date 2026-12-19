@@ -1542,6 +1542,8 @@ fn run_sum_diff(
             max_outflow: cli_limits.max_outflow,
             max_added_amount: cli_limits.max_added_amount,
             max_removed_amount: cli_limits.max_removed_amount,
+            max_added_account: None,
+            max_removed_account: None,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {

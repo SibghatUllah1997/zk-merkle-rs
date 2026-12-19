@@ -277,6 +277,8 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_outflow: None,
         max_added_amount: None,
         max_removed_amount: None,
+        max_added_account: None,
+        max_removed_account: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -975,6 +977,268 @@ fn zero_churn_amount_limits_accept_identical_snapshots() {
     let limits = SumDiffLimits {
         max_added_amount: Some(0),
         max_removed_amount: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn largest_added_picks_the_biggest_new_account() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 8), leaf(4, 20), leaf(3, 7)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let biggest = diff.largest_added().unwrap();
+    assert_eq!(biggest.account_id, id(4));
+    assert_eq!(biggest.amount, 20);
+}
+
+#[test]
+fn largest_added_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(7, 40), leaf(3, 40)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.largest_added().unwrap().account_id, id(3));
+}
+
+#[test]
+fn largest_added_is_none_without_new_accounts() {
+    let before = [leaf(1, 10), leaf(2, 5)];
+    let after = [leaf(1, 20), leaf(2, 5)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert!(diff.largest_added().is_none());
+    assert!(diff_sum_leaves(&[], &[]).unwrap().largest_added().is_none());
+}
+
+#[test]
+fn largest_removed_picks_the_biggest_dropped_account() {
+    let before = [leaf(1, 10), leaf(2, 8), leaf(4, 20), leaf(3, 7)];
+    let after = [leaf(1, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let biggest = diff.largest_removed().unwrap();
+    assert_eq!(biggest.account_id, id(4));
+    assert_eq!(biggest.amount, 20);
+}
+
+#[test]
+fn largest_removed_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(1, 10), leaf(7, 40), leaf(3, 40)];
+    let after = [leaf(1, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.largest_removed().unwrap().account_id, id(3));
+}
+
+#[test]
+fn largest_removed_is_none_without_dropped_accounts() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 20), leaf(2, 99)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert!(diff.largest_removed().is_none());
+}
+
+#[test]
+fn added_account_limit_catches_one_whale_even_when_the_total_passes() {
+    // three small opens total 20, under a 20 cap, but one of them is 12
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 12), leaf(3, 5), leaf(4, 3)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.added_total(), 20);
+    let totals_only = SumDiffLimits {
+        max_added_amount: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&totals_only).is_empty());
+    let limits = SumDiffLimits {
+        max_added_amount: Some(20),
+        max_added_account: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::AddedAccountTooLarge {
+            account_id: id(2),
+            amount: 12,
+            max: 10
+        }]
+    );
+}
+
+#[test]
+fn removed_account_limit_catches_one_whale_even_when_the_total_passes() {
+    let before = [leaf(1, 10), leaf(2, 12), leaf(3, 5), leaf(4, 3)];
+    let after = [leaf(1, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.removed_total(), 20);
+    let totals_only = SumDiffLimits {
+        max_removed_amount: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&totals_only).is_empty());
+    let limits = SumDiffLimits {
+        max_removed_amount: Some(20),
+        max_removed_account: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::RemovedAccountTooLarge {
+            account_id: id(2),
+            amount: 12,
+            max: 10
+        }]
+    );
+}
+
+#[test]
+fn added_account_limit_catches_a_replacement_even_when_the_total_is_flat() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    let limits = SumDiffLimits {
+        max_added_account: Some(500),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::AddedAccountTooLarge {
+            account_id: id(2),
+            amount: 1_000,
+            max: 500
+        }]
+    );
+}
+
+#[test]
+fn removed_account_limit_catches_a_replacement_even_when_the_total_is_flat() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_removed_account: Some(500),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::RemovedAccountTooLarge {
+            account_id: id(1),
+            amount: 1_000,
+            max: 500
+        }]
+    );
+}
+
+#[test]
+fn per_account_churn_limits_accept_a_move_at_the_limit() {
+    let diff = diff_sum_leaves(&[leaf(1, 40), leaf(2, 10)], &[leaf(2, 10), leaf(3, 50)]).unwrap();
+    let at_limit = SumDiffLimits {
+        max_added_account: Some(50),
+        max_removed_account: Some(40),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_added_account: Some(49),
+        max_removed_account: Some(39),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 2);
+}
+
+#[test]
+fn per_account_churn_limits_ignore_changed_balances() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_added_account: Some(0),
+        max_removed_account: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn an_added_account_limit_ignores_a_pure_close_and_a_removed_account_limit_ignores_a_pure_open() {
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[]).unwrap();
+    let added_only = SumDiffLimits {
+        max_added_account: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(drop.check_limits(&added_only).is_empty());
+    let rise = diff_sum_leaves(&[], &[leaf(1, 100)]).unwrap();
+    let removed_only = SumDiffLimits {
+        max_removed_account: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(rise.check_limits(&removed_only).is_empty());
+}
+
+#[test]
+fn churn_amount_limits_do_not_catch_a_whale_that_per_account_limits_do() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 12), leaf(3, 5), leaf(4, 3)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let amount_only = SumDiffLimits {
+        max_added_amount: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&amount_only).is_empty());
+    let with_account = SumDiffLimits {
+        max_added_amount: Some(20),
+        max_added_account: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&with_account),
+        vec![SumDiffViolation::AddedAccountTooLarge {
+            account_id: id(2),
+            amount: 12,
+            max: 10
+        }]
+    );
+}
+
+#[test]
+fn per_account_churn_violations_read_clearly_and_come_after_amount_totals() {
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(2, 10), leaf(3, 90)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_added_amount: Some(40),
+        max_removed_amount: Some(40),
+        max_added_account: Some(50),
+        max_removed_account: Some(50),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            "added amount of 90, limit is 40".to_string(),
+            "removed amount of 100, limit is 40".to_string(),
+            format!(
+                "account {} added with 90, limit is 50",
+                "00".repeat(31) + "03"
+            ),
+            format!(
+                "account {} removed with 100, limit is 50",
+                "00".repeat(31) + "01"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn zero_per_account_churn_limits_accept_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    let limits = SumDiffLimits {
+        max_added_account: Some(0),
+        max_removed_account: Some(0),
         ..SumDiffLimits::default()
     };
     assert!(diff.check_limits(&limits).is_empty());

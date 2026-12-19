@@ -256,6 +256,43 @@ impl SumDiff {
         best
     }
 
+    /// The newly appearing account with the largest balance. Ties go to the
+    /// lowest account id. `None` when no account was added.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 10)];
+    /// let after = [
+    ///     SumLeaf::new([1u8; 32], 10),
+    ///     SumLeaf::new([2u8; 32], 40),
+    ///     SumLeaf::new([3u8; 32], 40),
+    /// ];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.largest_added().unwrap().account_id, [2u8; 32]);
+    /// ```
+    pub fn largest_added(&self) -> Option<&SumLeaf> {
+        Self::largest_leaf(&self.added)
+    }
+
+    /// The disappearing account with the largest balance. Ties go to the
+    /// lowest account id. `None` when no account was removed.
+    pub fn largest_removed(&self) -> Option<&SumLeaf> {
+        Self::largest_leaf(&self.removed)
+    }
+
+    fn largest_leaf(leaves: &[SumLeaf]) -> Option<&SumLeaf> {
+        // `added`/`removed` are sorted by id, so keeping the first maximum breaks ties low.
+        let mut best: Option<&SumLeaf> = None;
+        for leaf in leaves {
+            match best {
+                Some(current) if current.amount >= leaf.amount => {}
+                _ => best = Some(leaf),
+            }
+        }
+        best
+    }
+
     /// How far the published liability total moved.
     pub fn net_change(&self) -> SumNetChange {
         match self.total_after.cmp(&self.total_before) {
@@ -363,6 +400,10 @@ pub struct SumDiffLimits {
     pub max_added_amount: Option<u128>,
     /// Largest total of disappearing account balances that is still accepted.
     pub max_removed_amount: Option<u128>,
+    /// Largest balance any one newly appearing account may hold.
+    pub max_added_account: Option<u128>,
+    /// Largest balance any one disappearing account may have held.
+    pub max_removed_account: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -433,6 +474,24 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// One newly appearing account holds more value than allowed.
+    AddedAccountTooLarge {
+        /// The new account with the biggest balance (lowest id if several tie).
+        account_id: AccountId,
+        /// That account's balance in the later snapshot.
+        amount: u128,
+        /// The limit that was set.
+        max: u128,
+    },
+    /// One disappearing account held more value than allowed.
+    RemovedAccountTooLarge {
+        /// The dropped account with the biggest balance (lowest id if several tie).
+        account_id: AccountId,
+        /// That account's balance in the earlier snapshot.
+        amount: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -473,6 +532,28 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::RemovedAmountTooLarge { removed, max } => {
                 write!(f, "removed amount of {removed}, limit is {max}")
             }
+            SumDiffViolation::AddedAccountTooLarge {
+                account_id,
+                amount,
+                max,
+            } => {
+                write!(
+                    f,
+                    "account {} added with {amount}, limit is {max}",
+                    to_hex32(account_id)
+                )
+            }
+            SumDiffViolation::RemovedAccountTooLarge {
+                account_id,
+                amount,
+                max,
+            } => {
+                write!(
+                    f,
+                    "account {} removed with {amount}, limit is {max}",
+                    to_hex32(account_id)
+                )
+            }
         }
     }
 }
@@ -480,7 +561,8 @@ impl core::fmt::Display for SumDiffViolation {
 impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
     /// (removed accounts, net decrease, added accounts, net increase, biggest
-    /// single-account move, inflow, outflow, added amount, removed amount).
+    /// single-account move, inflow, outflow, added amount, removed amount,
+    /// biggest added account, biggest removed account).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -561,6 +643,24 @@ impl SumDiff {
             let removed = self.removed_total();
             if removed > max {
                 found.push(SumDiffViolation::RemovedAmountTooLarge { removed, max });
+            }
+        }
+        if let (Some(max), Some(leaf)) = (limits.max_added_account, self.largest_added()) {
+            if leaf.amount > max {
+                found.push(SumDiffViolation::AddedAccountTooLarge {
+                    account_id: leaf.account_id,
+                    amount: leaf.amount,
+                    max,
+                });
+            }
+        }
+        if let (Some(max), Some(leaf)) = (limits.max_removed_account, self.largest_removed()) {
+            if leaf.amount > max {
+                found.push(SumDiffViolation::RemovedAccountTooLarge {
+                    account_id: leaf.account_id,
+                    amount: leaf.amount,
+                    max,
+                });
             }
         }
         found
