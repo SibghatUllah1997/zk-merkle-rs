@@ -318,6 +318,23 @@ size prints matching amounts even when `net=0` and `inflow=0 outflow=0`. The
 library functions are `sum_diff_churn`, `SumDiff::added_total` and
 `SumDiff::removed_total`.
 
+Those totals do not name which account moved. `--largest-churn` prints the
+new and dropped accounts with the biggest balances:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --largest-churn
+# ...
+# largest_added=<64 hex digits>:250 largest_removed=<64 hex digits>:250
+```
+
+The line is `largest_added=<id>:<amount> largest_removed=<id>:<amount>`, or
+`none` on a side with no open or close. It follows `--churn` when both flags
+are set, and still comes before any `limit_exceeded` lines. Changed balances
+are not included, so two existing accounts swapping the same amount print
+`largest_added=none largest_removed=none`. Ties go to the lowest account id.
+The library functions are `sum_diff_largest_churn`, `SumDiff::largest_added`
+and `SumDiff::largest_removed`.
+
 `--max-added` and `--max-removed` cap how many accounts appear or disappear,
 not how much value those accounts hold. Several small opens can pass the
 count cap while still moving a lot of liability. `--max-added-amount` and

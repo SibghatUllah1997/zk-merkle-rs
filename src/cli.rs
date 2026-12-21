@@ -49,6 +49,7 @@ pub enum Command {
         directions: bool,
         flows: bool,
         churn: bool,
+        largest_churn: bool,
     },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
     SumProve {
@@ -281,7 +282,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--summary] [--directions] [--flows] [--churn]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--summary] [--directions] [--flows] [--churn] [--largest-churn]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -304,6 +305,7 @@ pub fn usage() -> &'static str {
         "sum-diff --directions adds a line saying how many changed balances rose and how many fell.\n",
         "sum-diff --flows adds a line with how much value those risen and fallen balances moved.\n",
         "sum-diff --churn adds a line with how much value appeared or disappeared with new and dropped accounts.\n",
+        "sum-diff --largest-churn adds a line naming the new and dropped accounts with the biggest balances.\n",
         "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
         "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
@@ -531,6 +533,7 @@ where
     let mut directions = false;
     let mut flows = false;
     let mut churn = false;
+    let mut largest_churn = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -551,6 +554,10 @@ where
         }
         if arg == "--churn" {
             churn = true;
+            continue;
+        }
+        if arg == "--largest-churn" {
+            largest_churn = true;
             continue;
         }
         if arg == "--max-removed" {
@@ -653,6 +660,7 @@ where
         directions,
         flows,
         churn,
+        largest_churn,
     })
 }
 
@@ -1178,6 +1186,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
             directions,
             flows,
             churn,
+            largest_churn,
         } => run_sum_diff(
             &before,
             &after,
@@ -1194,10 +1203,13 @@ pub fn run(command: Command) -> Result<String, CliError> {
                 max_added_account,
                 max_removed_account,
             },
-            summary,
-            directions,
-            flows,
-            churn,
+            SumDiffCliView {
+                summary,
+                directions,
+                flows,
+                churn,
+                largest_churn,
+            },
         ),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
         Command::SumVerify {
@@ -1520,43 +1532,54 @@ struct SumDiffCliLimits {
     max_removed_account: Option<u128>,
 }
 
-fn run_sum_diff(
-    before: &str,
-    after: &str,
-    cli_limits: SumDiffCliLimits,
+/// Optional one-line extras that `sum-diff` can print after the diff.
+#[derive(Debug, Clone, Copy, Default)]
+#[cfg_attr(not(feature = "merkle_sum"), allow(dead_code))]
+struct SumDiffCliView {
     summary: bool,
     directions: bool,
     flows: bool,
     churn: bool,
+    largest_churn: bool,
+}
+
+fn run_sum_diff(
+    before: &str,
+    after: &str,
+    cli_limits: SumDiffCliLimits,
+    view: SumDiffCliView,
 ) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (before, after, cli_limits, summary, directions, flows, churn);
+        let _ = (before, after, cli_limits, view);
         Err(needs_merkle_sum("sum-diff"))
     }
     #[cfg(feature = "merkle_sum")]
     {
         use crate::sum::{
             diff_sum_leaves, parse_sum_csv, sum_diff_churn, sum_diff_directions, sum_diff_flows,
-            sum_diff_summary, sum_diff_to_text, SumDiffLimits,
+            sum_diff_largest_churn, sum_diff_summary, sum_diff_to_text, SumDiffLimits,
         };
 
         let old = parse_sum_csv(&read_file(before)?).map_err(CliError::SumCsv)?;
         let new = parse_sum_csv(&read_file(after)?).map_err(CliError::SumCsv)?;
         let diff = diff_sum_leaves(&old, &new).map_err(CliError::SumDiff)?;
-        let mut text = if summary {
+        let mut text = if view.summary {
             format!("{}\n", sum_diff_summary(&diff))
         } else {
             sum_diff_to_text(&diff)
         };
-        if directions {
+        if view.directions {
             text.push_str(&format!("{}\n", sum_diff_directions(&diff)));
         }
-        if flows {
+        if view.flows {
             text.push_str(&format!("{}\n", sum_diff_flows(&diff)));
         }
-        if churn {
+        if view.churn {
             text.push_str(&format!("{}\n", sum_diff_churn(&diff)));
+        }
+        if view.largest_churn {
+            text.push_str(&format!("{}\n", sum_diff_largest_churn(&diff)));
         }
         let limits = SumDiffLimits {
             max_removed: cli_limits.max_removed,
@@ -2040,6 +2063,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2091,6 +2115,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
     }
@@ -2117,6 +2142,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2152,6 +2178,7 @@ mod tests {
                     directions: true,
                     flows: false,
                     churn: false,
+                    largest_churn: false,
                 }
             );
         }
@@ -2184,6 +2211,7 @@ mod tests {
                     directions: false,
                     flows: true,
                     churn: false,
+                    largest_churn: false,
                 }
             );
         }
@@ -2214,6 +2242,7 @@ mod tests {
                 directions: true,
                 flows: true,
                 churn: false,
+                largest_churn: false,
             }
         );
     }
@@ -2245,6 +2274,7 @@ mod tests {
                     directions: false,
                     flows: false,
                     churn: true,
+                    largest_churn: false,
                 }
             );
         }
@@ -2271,6 +2301,70 @@ mod tests {
                 directions: false,
                 flows: true,
                 churn: true,
+                largest_churn: false,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_sum_diff_reads_largest_churn_in_any_position() {
+        for argv in [
+            ["sum-diff", "--largest-churn", "old.csv", "new.csv"],
+            ["sum-diff", "old.csv", "--largest-churn", "new.csv"],
+            ["sum-diff", "old.csv", "new.csv", "--largest-churn"],
+        ] {
+            assert_eq!(
+                parse_args(args(&argv)).unwrap(),
+                Command::SumDiff {
+                    before: String::from("old.csv"),
+                    after: String::from("new.csv"),
+                    max_removed: None,
+                    max_net_decrease: None,
+                    max_added: None,
+                    max_net_increase: None,
+                    max_account_change: None,
+                    max_inflow: None,
+                    max_outflow: None,
+                    max_added_amount: None,
+                    max_removed_amount: None,
+                    max_added_account: None,
+                    max_removed_account: None,
+                    summary: false,
+                    directions: false,
+                    flows: false,
+                    churn: false,
+                    largest_churn: true,
+                }
+            );
+        }
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff",
+                "--churn",
+                "--largest-churn",
+                "old.csv",
+                "new.csv",
+            ]))
+            .unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                max_added: None,
+                max_net_increase: None,
+                max_account_change: None,
+                max_inflow: None,
+                max_outflow: None,
+                max_added_amount: None,
+                max_removed_amount: None,
+                max_added_account: None,
+                max_removed_account: None,
+                summary: false,
+                directions: false,
+                flows: false,
+                churn: true,
+                largest_churn: true,
             }
         );
     }
@@ -2304,6 +2398,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2347,6 +2442,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2398,6 +2494,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2446,6 +2543,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
     }
@@ -2481,6 +2579,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
         assert!(matches!(
@@ -2529,6 +2628,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
     }
@@ -2584,6 +2684,7 @@ mod tests {
                 directions: false,
                 flows: false,
                 churn: false,
+                largest_churn: false,
             }
         );
     }

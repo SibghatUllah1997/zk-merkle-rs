@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-21
+
+- `sum_diff_largest_churn` names the new and dropped accounts with the biggest balances as `largest_added=<id>:<amount> largest_removed=<id>:<amount>`, or `none` when that side is empty. Ties go to the lowest account id. Changed balances are ignored.
+- `merkle sum-diff --largest-churn` adds that line after the full diff or the `--summary` line, after `--churn` when both are set, and before any `limit_exceeded` lines. Limits behave as before.
+
 ## 2026-12-19
 
 - `SumDiff::largest_added` and `largest_removed` pick the new or dropped account with the biggest balance (lowest id wins a tie). `SumDiffLimits` gains `max_added_account` and `max_removed_account`, checked after the added and removed amount totals. They fail when one open or close is too large, even if those totals still pass.

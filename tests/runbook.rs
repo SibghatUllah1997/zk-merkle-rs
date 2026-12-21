@@ -27,6 +27,7 @@ fn runbook_names_the_cli_commands() {
         "--summary",
         "--flows",
         "--churn",
+        "--largest-churn",
         "--max-inflow",
         "--max-outflow",
         "--max-added-amount",

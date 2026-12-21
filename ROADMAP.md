@@ -139,3 +139,5 @@ not rebuild a tree, so it works on unsorted exports too.
 73. [x] Add `--max-added-amount` and `--max-removed-amount` to `sum-diff` (2026-12-18)
 74. [x] Add per-account added and removed amount limits so one new or dropped account holding too much value can fail even when the totals pass (2026-12-19)
 75. [x] Add `--max-added-account` and `--max-removed-account` to `sum-diff` (2026-12-19)
+76. [x] Add a one-line view of the largest added and removed accounts for `sum-diff` and CI logs (2026-12-21)
+77. [x] Add `--largest-churn` to `sum-diff` so those accounts print as `largest_added` and `largest_removed` (2026-12-21)
