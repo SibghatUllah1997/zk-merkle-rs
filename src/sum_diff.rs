@@ -804,3 +804,39 @@ pub fn sum_diff_churn(diff: &SumDiff) -> String {
         diff.removed_total()
     )
 }
+
+fn format_largest_leaf(leaf: Option<&SumLeaf>) -> String {
+    match leaf {
+        Some(leaf) => format!("{}:{}", to_hex32(&leaf.account_id), leaf.amount),
+        None => String::from("none"),
+    }
+}
+
+/// The new and dropped accounts with the biggest balances, for logs.
+///
+/// Each side is `<id>:<amount>`, or `none` when that side is empty. Ties
+/// follow [`SumDiff::largest_added`] and [`SumDiff::largest_removed`]: the
+/// lowest account id wins. Changed balances are not included.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_largest_churn, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([2u8; 32], 10), SumLeaf::new([3u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(
+///     sum_diff_largest_churn(&diff),
+///     format!(
+///         "largest_added={}:5 largest_removed={}:40",
+///         "03".repeat(32),
+///         "01".repeat(32)
+///     )
+/// );
+/// ```
+pub fn sum_diff_largest_churn(diff: &SumDiff) -> String {
+    format!(
+        "largest_added={} largest_removed={}",
+        format_largest_leaf(diff.largest_added()),
+        format_largest_leaf(diff.largest_removed())
+    )
+}

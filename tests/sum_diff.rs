@@ -1,9 +1,10 @@
 //! Comparing two proof-of-reserves snapshots.
 
+use merkle_tree::hashing::to_hex32;
 use merkle_tree::sum::{
-    diff_sum_leaves, sum_diff_churn, sum_diff_directions, sum_diff_flows, sum_diff_summary,
-    sum_diff_to_text, MerkleSumTree, SumAmountChange, SumChangeDirection, SumDiffError,
-    SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
+    diff_sum_leaves, sum_diff_churn, sum_diff_directions, sum_diff_flows, sum_diff_largest_churn,
+    sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumChangeDirection,
+    SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -1242,4 +1243,81 @@ fn zero_per_account_churn_limits_accept_identical_snapshots() {
         ..SumDiffLimits::default()
     };
     assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn largest_churn_line_names_the_biggest_open_and_close() {
+    let before = [leaf(1, 10), leaf(2, 8), leaf(4, 20), leaf(3, 7)];
+    let after = [leaf(1, 10), leaf(5, 6), leaf(7, 15), leaf(6, 4)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&diff),
+        format!(
+            "largest_added={}:15 largest_removed={}:20",
+            to_hex32(&id(7)),
+            to_hex32(&id(4))
+        )
+    );
+}
+
+#[test]
+fn largest_churn_line_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(1, 10), leaf(7, 40), leaf(3, 40)];
+    let after = [leaf(1, 10), leaf(8, 25), leaf(2, 25)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&diff),
+        format!(
+            "largest_added={}:25 largest_removed={}:40",
+            to_hex32(&id(2)),
+            to_hex32(&id(3))
+        )
+    );
+}
+
+#[test]
+fn largest_churn_line_uses_none_when_a_side_is_empty() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let identical = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&identical),
+        "largest_added=none largest_removed=none"
+    );
+    let grown = diff_sum_leaves(&[], &leaves).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&grown),
+        format!("largest_added={}:40 largest_removed=none", to_hex32(&id(1)))
+    );
+    let shrunk = diff_sum_leaves(&leaves, &[]).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&shrunk),
+        format!("largest_added=none largest_removed={}:40", to_hex32(&id(1)))
+    );
+}
+
+#[test]
+fn largest_churn_line_ignores_changed_balances() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&diff),
+        "largest_added=none largest_removed=none"
+    );
+}
+
+#[test]
+fn largest_churn_line_catches_a_replacement_that_flows_miss() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(sum_diff_flows(&diff), "inflow=0 outflow=0");
+    assert_eq!(
+        sum_diff_largest_churn(&diff),
+        format!(
+            "largest_added={}:1000 largest_removed={}:1000",
+            to_hex32(&id(2)),
+            to_hex32(&id(1))
+        )
+    );
 }
