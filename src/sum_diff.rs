@@ -245,9 +245,45 @@ impl SumDiff {
     /// assert_eq!(diff.largest_change().unwrap().account_id, [2u8; 32]);
     /// ```
     pub fn largest_change(&self) -> Option<&SumAmountChange> {
+        self.largest_move(None)
+    }
+
+    /// The changed account whose balance rose the most. Ties go to the lowest
+    /// account id. `None` when no balance increased.
+    ///
+    /// Added and removed accounts are ignored. Use [`Self::largest_added`] for
+    /// a newly appearing balance.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([1u8; 32], 45), SumLeaf::new([2u8; 32], 100)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.largest_increase().unwrap().account_id, [2u8; 32]);
+    /// ```
+    pub fn largest_increase(&self) -> Option<&SumAmountChange> {
+        self.largest_move(Some(SumChangeDirection::Increased))
+    }
+
+    /// The changed account whose balance fell the most. Ties go to the lowest
+    /// account id. `None` when no balance decreased.
+    ///
+    /// Added and removed accounts are ignored. Use [`Self::largest_removed`]
+    /// for a disappearing balance.
+    pub fn largest_decrease(&self) -> Option<&SumAmountChange> {
+        self.largest_move(Some(SumChangeDirection::Decreased))
+    }
+
+    fn largest_move(&self, direction: Option<SumChangeDirection>) -> Option<&SumAmountChange> {
         // `changed` is sorted by id, so keeping the first maximum breaks ties low.
         let mut best: Option<&SumAmountChange> = None;
         for change in &self.changed {
+            if let Some(wanted) = direction {
+                if change.direction() != wanted {
+                    continue;
+                }
+            }
             match best {
                 Some(current) if current.abs_change() >= change.abs_change() => {}
                 _ => best = Some(change),
@@ -838,5 +874,42 @@ pub fn sum_diff_largest_churn(diff: &SumDiff) -> String {
         "largest_added={} largest_removed={}",
         format_largest_leaf(diff.largest_added()),
         format_largest_leaf(diff.largest_removed())
+    )
+}
+
+fn format_largest_change(change: Option<&SumAmountChange>) -> String {
+    match change {
+        Some(change) => format!("{}:{}", to_hex32(&change.account_id), change.abs_change()),
+        None => String::from("none"),
+    }
+}
+
+/// The risen and fallen accounts with the biggest moves, for logs.
+///
+/// Each side is `<id>:<amount>`, where `amount` is how far that balance moved,
+/// or `none` when that side is empty. Ties follow
+/// [`SumDiff::largest_increase`] and [`SumDiff::largest_decrease`]: the lowest
+/// account id wins. Added and removed accounts are not included.
+///
+/// ```
+/// use merkle_tree::{diff_sum_leaves, sum_diff_largest_flows, SumLeaf};
+///
+/// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+/// let after = [SumLeaf::new([1u8; 32], 55), SumLeaf::new([2u8; 32], 5)];
+/// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+/// assert_eq!(
+///     sum_diff_largest_flows(&diff),
+///     format!(
+///         "largest_increase={}:15 largest_decrease={}:5",
+///         "01".repeat(32),
+///         "02".repeat(32)
+///     )
+/// );
+/// ```
+pub fn sum_diff_largest_flows(diff: &SumDiff) -> String {
+    format!(
+        "largest_increase={} largest_decrease={}",
+        format_largest_change(diff.largest_increase()),
+        format_largest_change(diff.largest_decrease())
     )
 }

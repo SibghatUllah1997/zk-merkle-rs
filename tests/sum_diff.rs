@@ -3,8 +3,9 @@
 use merkle_tree::hashing::to_hex32;
 use merkle_tree::sum::{
     diff_sum_leaves, sum_diff_churn, sum_diff_directions, sum_diff_flows, sum_diff_largest_churn,
-    sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange, SumChangeDirection,
-    SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange, SumOverflow,
+    sum_diff_largest_flows, sum_diff_summary, sum_diff_to_text, MerkleSumTree, SumAmountChange,
+    SumChangeDirection, SumDiffError, SumDiffLimits, SumDiffViolation, SumLeaf, SumNetChange,
+    SumOverflow,
 };
 
 fn id(byte: u8) -> [u8; 32] {
@@ -346,6 +347,72 @@ fn largest_change_is_none_without_changed_balances() {
         .unwrap()
         .largest_change()
         .is_none());
+}
+
+#[test]
+fn largest_increase_picks_the_biggest_rise() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50)];
+    let after = [leaf(1, 20), leaf(2, 60), leaf(3, 55)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let biggest = diff.largest_increase().unwrap();
+    assert_eq!(biggest.account_id, id(2));
+    assert_eq!(biggest.abs_change(), 50);
+    assert_eq!(diff.largest_decrease().unwrap().account_id, id(1));
+}
+
+#[test]
+fn largest_decrease_picks_the_biggest_fall() {
+    let before = [leaf(1, 20), leaf(2, 80), leaf(3, 50)];
+    let after = [leaf(1, 25), leaf(2, 10), leaf(3, 40)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let biggest = diff.largest_decrease().unwrap();
+    assert_eq!(biggest.account_id, id(2));
+    assert_eq!(biggest.abs_change(), 70);
+    assert_eq!(diff.largest_increase().unwrap().account_id, id(1));
+}
+
+#[test]
+fn largest_increase_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(7, 10), leaf(3, 10), leaf(1, 50)];
+    let after = [leaf(7, 40), leaf(3, 40), leaf(1, 20)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.largest_increase().unwrap().account_id, id(3));
+    assert_eq!(diff.largest_decrease().unwrap().account_id, id(1));
+}
+
+#[test]
+fn largest_decrease_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(7, 50), leaf(3, 50), leaf(1, 10)];
+    let after = [leaf(7, 20), leaf(3, 20), leaf(1, 40)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.largest_decrease().unwrap().account_id, id(3));
+    assert_eq!(diff.largest_increase().unwrap().account_id, id(1));
+}
+
+#[test]
+fn largest_increase_and_decrease_are_none_without_that_direction() {
+    let only_up = diff_sum_leaves(&[leaf(1, 10)], &[leaf(1, 40)]).unwrap();
+    assert_eq!(only_up.largest_increase().unwrap().account_id, id(1));
+    assert!(only_up.largest_decrease().is_none());
+
+    let only_down = diff_sum_leaves(&[leaf(1, 40)], &[leaf(1, 10)]).unwrap();
+    assert!(only_down.largest_increase().is_none());
+    assert_eq!(only_down.largest_decrease().unwrap().account_id, id(1));
+
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert!(empty.largest_increase().is_none());
+    assert!(empty.largest_decrease().is_none());
+}
+
+#[test]
+fn largest_increase_and_decrease_ignore_added_and_removed_accounts() {
+    let before = [leaf(1, 10), leaf(9, 1_000)];
+    let after = [leaf(1, 15), leaf(8, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let rise = diff.largest_increase().unwrap();
+    assert_eq!(rise.account_id, id(1));
+    assert_eq!(rise.abs_change(), 5);
+    assert!(diff.largest_decrease().is_none());
 }
 
 #[test]
@@ -1318,6 +1385,92 @@ fn largest_churn_line_catches_a_replacement_that_flows_miss() {
             "largest_added={}:1000 largest_removed={}:1000",
             to_hex32(&id(2)),
             to_hex32(&id(1))
+        )
+    );
+}
+
+#[test]
+fn largest_flows_line_names_the_biggest_rise_and_fall() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50)];
+    let after = [leaf(1, 20), leaf(2, 60), leaf(3, 55)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&diff),
+        format!(
+            "largest_increase={}:50 largest_decrease={}:80",
+            to_hex32(&id(2)),
+            to_hex32(&id(1))
+        )
+    );
+}
+
+#[test]
+fn largest_flows_line_breaks_ties_with_the_lowest_account_id() {
+    let before = [leaf(7, 10), leaf(3, 10), leaf(1, 50), leaf(4, 50)];
+    let after = [leaf(7, 40), leaf(3, 40), leaf(1, 20), leaf(4, 20)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&diff),
+        format!(
+            "largest_increase={}:30 largest_decrease={}:30",
+            to_hex32(&id(3)),
+            to_hex32(&id(1))
+        )
+    );
+}
+
+#[test]
+fn largest_flows_line_uses_none_when_a_side_is_empty() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let identical = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&identical),
+        "largest_increase=none largest_decrease=none"
+    );
+    let only_up = diff_sum_leaves(&[leaf(1, 10)], &[leaf(1, 40)]).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&only_up),
+        format!(
+            "largest_increase={}:30 largest_decrease=none",
+            to_hex32(&id(1))
+        )
+    );
+    let only_down = diff_sum_leaves(&[leaf(1, 40)], &[leaf(1, 10)]).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&only_down),
+        format!(
+            "largest_increase=none largest_decrease={}:30",
+            to_hex32(&id(1))
+        )
+    );
+}
+
+#[test]
+fn largest_flows_line_ignores_added_and_removed_accounts() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_flows(&diff),
+        "largest_increase=none largest_decrease=none"
+    );
+}
+
+#[test]
+fn largest_flows_line_catches_a_swap_that_churn_misses() {
+    let before = [leaf(1, 10), leaf(2, 90)];
+    let after = [leaf(1, 90), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(
+        sum_diff_largest_churn(&diff),
+        "largest_added=none largest_removed=none"
+    );
+    assert_eq!(
+        sum_diff_largest_flows(&diff),
+        format!(
+            "largest_increase={}:80 largest_decrease={}:80",
+            to_hex32(&id(1)),
+            to_hex32(&id(2))
         )
     );
 }
