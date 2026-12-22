@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-22
+
+- `SumDiff::largest_increase` and `largest_decrease` pick the changed account with the biggest rise or fall (lowest id wins a tie). `sum_diff_largest_flows` prints that as `largest_increase=<id>:<amount> largest_decrease=<id>:<amount>`, or `none` when that side is empty. Added and removed accounts are ignored.
+- `merkle sum-diff --largest-flows` adds that line after the full diff or the `--summary` line, after `--largest-churn` when both are set, and before any `limit_exceeded` lines. Limits behave as before.
+
 ## 2026-12-21
 
 - `sum_diff_largest_churn` names the new and dropped accounts with the biggest balances as `largest_added=<id>:<amount> largest_removed=<id>:<amount>`, or `none` when that side is empty. Ties go to the lowest account id. Changed balances are ignored.

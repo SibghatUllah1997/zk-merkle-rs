@@ -141,3 +141,5 @@ not rebuild a tree, so it works on unsorted exports too.
 75. [x] Add `--max-added-account` and `--max-removed-account` to `sum-diff` (2026-12-19)
 76. [x] Add a one-line view of the largest added and removed accounts for `sum-diff` and CI logs (2026-12-21)
 77. [x] Add `--largest-churn` to `sum-diff` so those accounts print as `largest_added` and `largest_removed` (2026-12-21)
+78. [x] Add a one-line view of the largest balance increase and decrease for `sum-diff` and CI logs (2026-12-22)
+79. [x] Add `--largest-flows` to `sum-diff` so those accounts print as `largest_increase` and `largest_decrease` (2026-12-22)

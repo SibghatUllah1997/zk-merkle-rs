@@ -335,6 +335,24 @@ are not included, so two existing accounts swapping the same amount print
 The library functions are `sum_diff_largest_churn`, `SumDiff::largest_added`
 and `SumDiff::largest_removed`.
 
+Those churn names miss a reallocation that leaves the published total flat.
+`--largest-flows` prints the risen and fallen accounts with the biggest moves:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --largest-flows
+# ...
+# largest_increase=<64 hex digits>:400 largest_decrease=<64 hex digits>:120
+```
+
+The line is `largest_increase=<id>:<amount> largest_decrease=<id>:<amount>`, or
+`none` on a side with no rise or fall. `amount` is how far that balance moved.
+It follows `--largest-churn` when both flags are set, and still comes before
+any `limit_exceeded` lines. Added and removed accounts are not included, so
+replacing one account with another of the same size prints
+`largest_increase=none largest_decrease=none`. Ties go to the lowest account id.
+The library functions are `sum_diff_largest_flows`, `SumDiff::largest_increase`
+and `SumDiff::largest_decrease`.
+
 `--max-added` and `--max-removed` cap how many accounts appear or disappear,
 not how much value those accounts hold. Several small opens can pass the
 count cap while still moving a lot of liability. `--max-added-amount` and
