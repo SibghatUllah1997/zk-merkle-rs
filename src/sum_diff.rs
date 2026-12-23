@@ -440,6 +440,10 @@ pub struct SumDiffLimits {
     pub max_added_account: Option<u128>,
     /// Largest balance any one disappearing account may have held.
     pub max_removed_account: Option<u128>,
+    /// Largest rise any one existing account's balance may make.
+    pub max_increase: Option<u128>,
+    /// Largest fall any one existing account's balance may make.
+    pub max_decrease: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -528,6 +532,24 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// One existing account's balance rose by more than allowed.
+    AccountIncreaseTooLarge {
+        /// The account with the biggest rise (lowest id if several tie).
+        account_id: AccountId,
+        /// How far its balance rose.
+        increase: u128,
+        /// The limit that was set.
+        max: u128,
+    },
+    /// One existing account's balance fell by more than allowed.
+    AccountDecreaseTooLarge {
+        /// The account with the biggest fall (lowest id if several tie).
+        account_id: AccountId,
+        /// How far its balance fell.
+        decrease: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -590,6 +612,28 @@ impl core::fmt::Display for SumDiffViolation {
                     to_hex32(account_id)
                 )
             }
+            SumDiffViolation::AccountIncreaseTooLarge {
+                account_id,
+                increase,
+                max,
+            } => {
+                write!(
+                    f,
+                    "account {} rose by {increase}, limit is {max}",
+                    to_hex32(account_id)
+                )
+            }
+            SumDiffViolation::AccountDecreaseTooLarge {
+                account_id,
+                decrease,
+                max,
+            } => {
+                write!(
+                    f,
+                    "account {} fell by {decrease}, limit is {max}",
+                    to_hex32(account_id)
+                )
+            }
         }
     }
 }
@@ -598,7 +642,8 @@ impl SumDiff {
     /// Every limit in `limits` that this diff goes past, in a fixed order
     /// (removed accounts, net decrease, added accounts, net increase, biggest
     /// single-account move, inflow, outflow, added amount, removed amount,
-    /// biggest added account, biggest removed account).
+    /// biggest added account, biggest removed account, biggest single-account
+    /// rise, biggest single-account fall).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -695,6 +740,24 @@ impl SumDiff {
                 found.push(SumDiffViolation::RemovedAccountTooLarge {
                     account_id: leaf.account_id,
                     amount: leaf.amount,
+                    max,
+                });
+            }
+        }
+        if let (Some(max), Some(change)) = (limits.max_increase, self.largest_increase()) {
+            if change.abs_change() > max {
+                found.push(SumDiffViolation::AccountIncreaseTooLarge {
+                    account_id: change.account_id,
+                    increase: change.abs_change(),
+                    max,
+                });
+            }
+        }
+        if let (Some(max), Some(change)) = (limits.max_decrease, self.largest_decrease()) {
+            if change.abs_change() > max {
+                found.push(SumDiffViolation::AccountDecreaseTooLarge {
+                    account_id: change.account_id,
+                    decrease: change.abs_change(),
                     max,
                 });
             }
