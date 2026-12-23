@@ -228,7 +228,8 @@ report and exit exactly like the limits above, with lines such as
 shrinks never trips a growth limit, and one that only grows never trips a
 shrink limit. When several limits are broken they are listed in a fixed order:
 removed, net decrease, added, net increase, account change, inflow, outflow,
-added amount, removed amount, added account, removed account.
+added amount, removed amount, added account, removed account, increase,
+decrease.
 
 Totals can hide a lot. If one account loses 90 and another gains 90, the total
 does not move and none of the limits above fire. For that, cap the biggest
@@ -387,6 +388,25 @@ flat, and whose added and removed amount totals still pass, can still trip
 them when one new or dropped account is too large. The library has
 `SumDiff::largest_added`, `SumDiff::largest_removed`, and the
 `max_added_account` and `max_removed_account` fields of `SumDiffLimits`.
+
+Those unsigned caps still treat a rise and a fall the same.
+`--max-increase` and `--max-decrease` look at the same changed accounts
+and cap each direction on its own:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-increase 5000 --max-decrease 5000
+```
+
+They fail with lines such as
+`limit_exceeded=account <64 hex digits> rose by 9000, limit is 5000` and
+`limit_exceeded=account <64 hex digits> fell by 9000, limit is 5000`.
+Added and removed accounts are ignored here too. A snapshot whose published
+total is flat, and whose inflow and outflow totals still pass, can still trip
+them when one existing balance moved too far one way. `--max-account-change`
+would also fail a rise of that size, but it would fail a fall of the same
+size too. The library has `SumDiff::largest_increase`,
+`SumDiff::largest_decrease`, and the `max_increase` and `max_decrease`
+fields of `SumDiffLimits`.
 
 ## Solvency check against your own snapshot
 

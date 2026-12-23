@@ -143,3 +143,5 @@ not rebuild a tree, so it works on unsorted exports too.
 77. [x] Add `--largest-churn` to `sum-diff` so those accounts print as `largest_added` and `largest_removed` (2026-12-21)
 78. [x] Add a one-line view of the largest balance increase and decrease for `sum-diff` and CI logs (2026-12-22)
 79. [x] Add `--largest-flows` to `sum-diff` so those accounts print as `largest_increase` and `largest_decrease` (2026-12-22)
+80. [x] Add per-account increase and decrease limits so one balance jumping or crashing can fail even when the other direction is still allowed (2026-12-23)
+81. [x] Add `--max-increase` and `--max-decrease` to `sum-diff` (2026-12-23)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-23
+
+- `SumDiffLimits` gains `max_increase` and `max_decrease`, checked after the per-account open and close caps. They fail when one existing balance rises or falls too far, even if a move of that size the other way is still allowed. Added and removed accounts are ignored.
+- `merkle sum-diff --max-increase <amount> --max-decrease <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-22
 
 - `SumDiff::largest_increase` and `largest_decrease` pick the changed account with the biggest rise or fall (lowest id wins a tie). `sum_diff_largest_flows` prints that as `largest_increase=<id>:<amount> largest_decrease=<id>:<amount>`, or `none` when that side is empty. Added and removed accounts are ignored.

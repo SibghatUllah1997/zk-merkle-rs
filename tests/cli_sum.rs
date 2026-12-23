@@ -2264,3 +2264,200 @@ fn help_mentions_per_account_churn_limits() {
     assert!(text.contains("--max-added-account"));
     assert!(text.contains("--max-removed-account"));
 }
+
+#[test]
+fn sum_diff_within_directional_account_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-ok-old.csv",
+        &[(1, 10), (2, 60)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-ok-new.csv",
+        &[(1, 60), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increase",
+            "50",
+            "--max-decrease",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_directional_account_limit_fails_even_when_the_totals_pass() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-over-old.csv",
+        &[(1, 10), (2, 10), (3, 10), (4, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-over-new.csv",
+        &[(1, 10), (2, 22), (3, 15), (4, 13)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "20",
+            "--max-increase",
+            "10",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let whale = to_hex32(&[2u8; 32]);
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {whale} rose by 12, limit is 10"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_directional_account_limits_follow_the_summary_and_largest_flows_lines() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-sum-old.csv",
+        &[(1, 100), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-sum-new.csv",
+        &[(1, 10), (2, 100)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--largest-flows",
+            "--max-increase",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let increased = to_hex32(&[2u8; 32]);
+    let decreased = to_hex32(&[1u8; 32]);
+    assert_eq!(
+        stderr.trim_end(),
+        format!(
+            "added=0 removed=0 changed=2 unchanged=0 net=0\nlargest_increase={increased}:90 largest_decrease={decreased}:90\nlimit_exceeded=account {increased} rose by 90, limit is 50"
+        )
+    );
+}
+
+#[test]
+fn sum_diff_directional_account_limits_ignore_added_and_removed_accounts() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-dirlim-skip-old.csv", &[(1, 1_000)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-dirlim-skip-new.csv", &[(2, 1_000)]);
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increase",
+            "0",
+            "--max-decrease",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_directional_account_limits_catch_a_flat_swap() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-swap-old.csv",
+        &[(1, 100), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dirlim-swap-new.csv",
+        &[(1, 10), (2, 100)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increase",
+            "50",
+            "--max-decrease",
+            "50",
+            "--max-inflow",
+            "90",
+            "--max-outflow",
+            "90",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let increased = to_hex32(&[2u8; 32]);
+    let decreased = to_hex32(&[1u8; 32]);
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {increased} rose by 90, limit is 50"
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "limit_exceeded=account {decreased} fell by 90, limit is 50"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 2, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_directional_account_limit_that_is_not_a_number() {
+    for flag in ["--max-increase", "--max-decrease"] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+}
+
+#[test]
+fn help_mentions_directional_account_limits() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-increase"));
+    assert!(text.contains("--max-decrease"));
+}
