@@ -1636,6 +1636,8 @@ fn run_sum_diff(
             max_removed_account: cli_limits.max_removed_account,
             max_increase: cli_limits.max_increase,
             max_decrease: cli_limits.max_decrease,
+            max_increased: None,
+            max_decreased: None,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {

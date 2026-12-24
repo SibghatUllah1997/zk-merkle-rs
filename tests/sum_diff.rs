@@ -283,6 +283,8 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_removed_account: None,
         max_increase: None,
         max_decrease: None,
+        max_increased: None,
+        max_decreased: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -1689,4 +1691,224 @@ fn largest_flows_line_catches_a_swap_that_churn_misses() {
             to_hex32(&id(2))
         )
     );
+}
+
+#[test]
+fn increased_count_limit_catches_many_small_rises_even_when_each_move_passes() {
+    // three rises of 1 stay under a 10 per-account cap and a 10 inflow cap
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 10), leaf(4, 10)];
+    let after = [leaf(1, 10), leaf(2, 11), leaf(3, 11), leaf(4, 11)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_count(), 3);
+    assert_eq!(diff.increased_total(), 3);
+    let amounts_only = SumDiffLimits {
+        max_inflow: Some(10),
+        max_increase: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&amounts_only).is_empty());
+    let limits = SumDiffLimits {
+        max_inflow: Some(10),
+        max_increase: Some(10),
+        max_increased: Some(2),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TooManyIncreased {
+            increased: 3,
+            max: 2
+        }]
+    );
+}
+
+#[test]
+fn decreased_count_limit_catches_many_small_falls_even_when_each_move_passes() {
+    let before = [leaf(1, 10), leaf(2, 11), leaf(3, 11), leaf(4, 11)];
+    let after = [leaf(1, 10), leaf(2, 10), leaf(3, 10), leaf(4, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.decreased_count(), 3);
+    assert_eq!(diff.decreased_total(), 3);
+    let amounts_only = SumDiffLimits {
+        max_outflow: Some(10),
+        max_decrease: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&amounts_only).is_empty());
+    let limits = SumDiffLimits {
+        max_outflow: Some(10),
+        max_decrease: Some(10),
+        max_decreased: Some(2),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TooManyDecreased {
+            decreased: 3,
+            max: 2
+        }]
+    );
+}
+
+#[test]
+fn increased_count_limit_fails_rises_that_the_decreased_count_limit_ignores() {
+    let before = [leaf(1, 10), leaf(2, 10)];
+    let after = [leaf(1, 11), leaf(2, 12)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let increased_only = SumDiffLimits {
+        max_increased: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&increased_only),
+        vec![SumDiffViolation::TooManyIncreased {
+            increased: 2,
+            max: 1
+        }]
+    );
+    let decreased_only = SumDiffLimits {
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&decreased_only).is_empty());
+}
+
+#[test]
+fn decreased_count_limit_fails_falls_that_the_increased_count_limit_ignores() {
+    let before = [leaf(1, 12), leaf(2, 11)];
+    let after = [leaf(1, 10), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let decreased_only = SumDiffLimits {
+        max_decreased: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&decreased_only),
+        vec![SumDiffViolation::TooManyDecreased {
+            decreased: 2,
+            max: 1
+        }]
+    );
+    let increased_only = SumDiffLimits {
+        max_increased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&increased_only).is_empty());
+}
+
+#[test]
+fn direction_count_limits_catch_a_swap_even_when_the_total_is_flat() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 20), leaf(4, 20)];
+    let after = [leaf(1, 20), leaf(2, 20), leaf(3, 10), leaf(4, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_count(), 2);
+    assert_eq!(diff.decreased_count(), 2);
+    let limits = SumDiffLimits {
+        max_increased: Some(1),
+        max_decreased: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![
+            SumDiffViolation::TooManyIncreased {
+                increased: 2,
+                max: 1
+            },
+            SumDiffViolation::TooManyDecreased {
+                decreased: 2,
+                max: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn direction_count_limits_accept_a_count_at_the_limit() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 20)];
+    let after = [leaf(1, 20), leaf(2, 20), leaf(3, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let at_limit = SumDiffLimits {
+        max_increased: Some(2),
+        max_decreased: Some(1),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_increased: Some(1),
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 2);
+}
+
+#[test]
+fn direction_count_limits_ignore_added_and_removed_accounts() {
+    let diff = diff_sum_leaves(
+        &[leaf(1, 1_000), leaf(2, 50)],
+        &[leaf(3, 1_000), leaf(4, 50)],
+    )
+    .unwrap();
+    let limits = SumDiffLimits {
+        max_increased: Some(0),
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn an_increased_count_limit_ignores_a_pure_fall_and_a_decreased_count_limit_ignores_a_pure_rise() {
+    let drop = diff_sum_leaves(&[leaf(1, 100), leaf(2, 80)], &[leaf(1, 60), leaf(2, 40)]).unwrap();
+    let increased_only = SumDiffLimits {
+        max_increased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(drop.check_limits(&increased_only).is_empty());
+    let rise = diff_sum_leaves(&[leaf(1, 60), leaf(2, 40)], &[leaf(1, 100), leaf(2, 80)]).unwrap();
+    let decreased_only = SumDiffLimits {
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(rise.check_limits(&decreased_only).is_empty());
+}
+
+#[test]
+fn direction_count_violations_read_clearly_and_come_after_directional_account_limits() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 100)];
+    let after = [leaf(1, 11), leaf(2, 12), leaf(3, 10), leaf(4, 90)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_increase: Some(40),
+        max_decrease: Some(40),
+        max_increased: Some(1),
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            format!("account {} fell by 90, limit is 40", "00".repeat(31) + "03"),
+            "2 accounts increased, limit is 1".to_string(),
+            "1 accounts decreased, limit is 0".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn zero_direction_count_limits_accept_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    let limits = SumDiffLimits {
+        max_increased: Some(0),
+        max_decreased: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
 }

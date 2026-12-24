@@ -444,6 +444,10 @@ pub struct SumDiffLimits {
     pub max_increase: Option<u128>,
     /// Largest fall any one existing account's balance may make.
     pub max_decrease: Option<u128>,
+    /// Most existing accounts whose balance may rise.
+    pub max_increased: Option<usize>,
+    /// Most existing accounts whose balance may fall.
+    pub max_decreased: Option<usize>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -550,6 +554,20 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// More existing accounts rose than allowed.
+    TooManyIncreased {
+        /// Accounts whose balance rose.
+        increased: usize,
+        /// The limit that was set.
+        max: usize,
+    },
+    /// More existing accounts fell than allowed.
+    TooManyDecreased {
+        /// Accounts whose balance fell.
+        decreased: usize,
+        /// The limit that was set.
+        max: usize,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -634,6 +652,12 @@ impl core::fmt::Display for SumDiffViolation {
                     to_hex32(account_id)
                 )
             }
+            SumDiffViolation::TooManyIncreased { increased, max } => {
+                write!(f, "{increased} accounts increased, limit is {max}")
+            }
+            SumDiffViolation::TooManyDecreased { decreased, max } => {
+                write!(f, "{decreased} accounts decreased, limit is {max}")
+            }
         }
     }
 }
@@ -643,7 +667,8 @@ impl SumDiff {
     /// (removed accounts, net decrease, added accounts, net increase, biggest
     /// single-account move, inflow, outflow, added amount, removed amount,
     /// biggest added account, biggest removed account, biggest single-account
-    /// rise, biggest single-account fall).
+    /// rise, biggest single-account fall, increased-account count,
+    /// decreased-account count).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -760,6 +785,18 @@ impl SumDiff {
                     decrease: change.abs_change(),
                     max,
                 });
+            }
+        }
+        if let Some(max) = limits.max_increased {
+            let increased = self.increased_count();
+            if increased > max {
+                found.push(SumDiffViolation::TooManyIncreased { increased, max });
+            }
+        }
+        if let Some(max) = limits.max_decreased {
+            let decreased = self.decreased_count();
+            if decreased > max {
+                found.push(SumDiffViolation::TooManyDecreased { decreased, max });
             }
         }
         found
