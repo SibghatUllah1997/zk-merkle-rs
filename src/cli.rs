@@ -47,6 +47,8 @@ pub enum Command {
         max_removed_account: Option<u128>,
         max_increase: Option<u128>,
         max_decrease: Option<u128>,
+        max_increased: Option<usize>,
+        max_decreased: Option<usize>,
         summary: bool,
         directions: bool,
         flows: bool,
@@ -285,7 +287,7 @@ pub fn usage() -> &'static str {
         "    merkle prove [--index] <index> <leaf>...\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--max-increase <amount>] [--max-decrease <amount>] [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--max-increase <amount>] [--max-decrease <amount>] [--max-increased <n>] [--max-decreased <n>] [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
@@ -303,7 +305,7 @@ pub fn usage() -> &'static str {
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
         "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
-        "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added, --max-net-increase, --max-account-change, --max-inflow, --max-outflow, --max-added-amount, --max-removed-amount, --max-added-account, --max-removed-account, --max-increase or --max-decrease is passed.\n",
+        "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added, --max-net-increase, --max-account-change, --max-inflow, --max-outflow, --max-added-amount, --max-removed-amount, --max-added-account, --max-removed-account, --max-increase, --max-decrease, --max-increased or --max-decreased is passed.\n",
         "sum-diff --summary prints one line (added, removed, changed, unchanged, net) instead of every account.\n",
         "sum-diff --directions adds a line saying how many changed balances rose and how many fell.\n",
         "sum-diff --flows adds a line with how much value those risen and fallen balances moved.\n",
@@ -535,6 +537,8 @@ where
     let mut max_removed_account = None;
     let mut max_increase = None;
     let mut max_decrease = None;
+    let mut max_increased = None;
+    let mut max_decreased = None;
     let mut summary = false;
     let mut directions = false;
     let mut flows = false;
@@ -654,6 +658,20 @@ where
             max_decrease = Some(parse_amount(raw.as_ref())?);
             continue;
         }
+        if arg == "--max-increased" {
+            let raw = args
+                .next()
+                .ok_or(CliError::MissingValue("--max-increased"))?;
+            max_increased = Some(parse_count(raw.as_ref())?);
+            continue;
+        }
+        if arg == "--max-decreased" {
+            let raw = args
+                .next()
+                .ok_or(CliError::MissingValue("--max-decreased"))?;
+            max_decreased = Some(parse_count(raw.as_ref())?);
+            continue;
+        }
         if arg.starts_with('-') {
             return Err(CliError::UnknownFlag(String::from(arg)));
         }
@@ -683,6 +701,8 @@ where
         max_removed_account,
         max_increase,
         max_decrease,
+        max_increased,
+        max_decreased,
         summary,
         directions,
         flows,
@@ -1212,6 +1232,8 @@ pub fn run(command: Command) -> Result<String, CliError> {
             max_removed_account,
             max_increase,
             max_decrease,
+            max_increased,
+            max_decreased,
             summary,
             directions,
             flows,
@@ -1235,6 +1257,8 @@ pub fn run(command: Command) -> Result<String, CliError> {
                 max_removed_account,
                 max_increase,
                 max_decrease,
+                max_increased,
+                max_decreased,
             },
             SumDiffCliView {
                 summary,
@@ -1566,6 +1590,8 @@ struct SumDiffCliLimits {
     max_removed_account: Option<u128>,
     max_increase: Option<u128>,
     max_decrease: Option<u128>,
+    max_increased: Option<usize>,
+    max_decreased: Option<usize>,
 }
 
 /// Optional one-line extras that `sum-diff` can print after the diff.
@@ -1636,8 +1662,8 @@ fn run_sum_diff(
             max_removed_account: cli_limits.max_removed_account,
             max_increase: cli_limits.max_increase,
             max_decrease: cli_limits.max_decrease,
-            max_increased: None,
-            max_decreased: None,
+            max_increased: cli_limits.max_increased,
+            max_decreased: cli_limits.max_decreased,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {
@@ -2106,6 +2132,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2161,6 +2189,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2191,6 +2221,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: true,
                 directions: false,
                 flows: false,
@@ -2230,6 +2262,8 @@ mod tests {
                     max_removed_account: None,
                     max_increase: None,
                     max_decrease: None,
+                    max_increased: None,
+                    max_decreased: None,
                     summary: false,
                     directions: true,
                     flows: false,
@@ -2266,6 +2300,8 @@ mod tests {
                     max_removed_account: None,
                     max_increase: None,
                     max_decrease: None,
+                    max_increased: None,
+                    max_decreased: None,
                     summary: false,
                     directions: false,
                     flows: true,
@@ -2300,6 +2336,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: true,
                 flows: true,
@@ -2335,6 +2373,8 @@ mod tests {
                     max_removed_account: None,
                     max_increase: None,
                     max_decrease: None,
+                    max_increased: None,
+                    max_decreased: None,
                     summary: false,
                     directions: false,
                     flows: false,
@@ -2365,6 +2405,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: true,
@@ -2400,6 +2442,8 @@ mod tests {
                     max_removed_account: None,
                     max_increase: None,
                     max_decrease: None,
+                    max_increased: None,
+                    max_decreased: None,
                     summary: false,
                     directions: false,
                     flows: false,
@@ -2434,6 +2478,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2469,6 +2515,8 @@ mod tests {
                     max_removed_account: None,
                     max_increase: None,
                     max_decrease: None,
+                    max_increased: None,
+                    max_decreased: None,
                     summary: false,
                     directions: false,
                     flows: false,
@@ -2503,6 +2551,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2540,6 +2590,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2587,6 +2639,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2642,6 +2696,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2694,6 +2750,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2733,6 +2791,8 @@ mod tests {
                 max_removed_account: Some(80),
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2785,6 +2845,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2824,6 +2886,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: Some(120),
                 max_decrease: Some(80),
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2876,6 +2940,103 @@ mod tests {
                 max_removed_account: None,
                 max_increase: Some(40),
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
+                summary: false,
+                directions: false,
+                flows: false,
+                churn: false,
+                largest_churn: false,
+                largest_flows: false,
+            }
+        );
+    }
+
+    #[test]
+    fn parse_sum_diff_reads_direction_count_limits_in_any_position() {
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff",
+                "--max-decreased",
+                "2",
+                "old.csv",
+                "--max-increased",
+                "4",
+                "new.csv",
+            ]))
+            .unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                max_added: None,
+                max_net_increase: None,
+                max_account_change: None,
+                max_inflow: None,
+                max_outflow: None,
+                max_added_amount: None,
+                max_removed_amount: None,
+                max_added_account: None,
+                max_removed_account: None,
+                max_increase: None,
+                max_decrease: None,
+                max_increased: Some(4),
+                max_decreased: Some(2),
+                summary: false,
+                directions: false,
+                flows: false,
+                churn: false,
+                largest_churn: false,
+                largest_flows: false,
+            }
+        );
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-increased"])).unwrap_err(),
+            CliError::MissingValue("--max-increased")
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-increased", "-1"])).unwrap_err(),
+            CliError::InvalidCount(_)
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-decreased"])).unwrap_err(),
+            CliError::MissingValue("--max-decreased")
+        ));
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--max-decreased", "lots"])).unwrap_err(),
+            CliError::InvalidCount(_)
+        ));
+        // `--max-increase` is one account's amount; `--max-increased` is a count.
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff",
+                "old.csv",
+                "new.csv",
+                "--max-increase",
+                "40",
+                "--max-increased",
+                "4",
+            ]))
+            .unwrap(),
+            Command::SumDiff {
+                before: String::from("old.csv"),
+                after: String::from("new.csv"),
+                max_removed: None,
+                max_net_decrease: None,
+                max_added: None,
+                max_net_increase: None,
+                max_account_change: None,
+                max_inflow: None,
+                max_outflow: None,
+                max_added_amount: None,
+                max_removed_amount: None,
+                max_added_account: None,
+                max_removed_account: None,
+                max_increase: Some(40),
+                max_decrease: None,
+                max_increased: Some(4),
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,
@@ -2935,6 +3096,8 @@ mod tests {
                 max_removed_account: None,
                 max_increase: None,
                 max_decrease: None,
+                max_increased: None,
+                max_decreased: None,
                 summary: false,
                 directions: false,
                 flows: false,

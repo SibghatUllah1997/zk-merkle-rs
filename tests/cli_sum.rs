@@ -2461,3 +2461,195 @@ fn help_mentions_directional_account_limits() {
     assert!(text.contains("--max-increase"));
     assert!(text.contains("--max-decrease"));
 }
+
+#[test]
+fn sum_diff_within_direction_count_limits_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-ok-old.csv",
+        &[(1, 10), (2, 10), (3, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-ok-new.csv",
+        &[(1, 20), (2, 20), (3, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increased",
+            "2",
+            "--max-decreased",
+            "1",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_direction_count_limit_fails_even_when_each_move_passes() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-over-old.csv",
+        &[(1, 10), (2, 10), (3, 10), (4, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-over-new.csv",
+        &[(1, 10), (2, 11), (3, 11), (4, 11)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "10",
+            "--max-increase",
+            "10",
+            "--max-increased",
+            "2",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=3 accounts increased, limit is 2"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_direction_count_limits_follow_the_summary_and_directions_lines() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-sum-old.csv",
+        &[(1, 10), (2, 10), (3, 20), (4, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-sum-new.csv",
+        &[(1, 20), (2, 20), (3, 10), (4, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--directions",
+            "--max-increased",
+            "1",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=0 removed=0 changed=4 unchanged=0 net=0\nincreased=2 decreased=2\nlimit_exceeded=2 accounts increased, limit is 1"
+    );
+}
+
+#[test]
+fn sum_diff_direction_count_limits_ignore_added_and_removed_accounts() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-skip-old.csv",
+        &[(1, 1_000)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-skip-new.csv",
+        &[(2, 1_000)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increased",
+            "0",
+            "--max-decreased",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_direction_count_limits_catch_a_flat_swap() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-swap-old.csv",
+        &[(1, 10), (2, 10), (3, 20), (4, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-dircount-swap-new.csv",
+        &[(1, 20), (2, 20), (3, 10), (4, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-increased",
+            "1",
+            "--max-decreased",
+            "1",
+            "--max-inflow",
+            "20",
+            "--max-outflow",
+            "20",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=2 accounts increased, limit is 1"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("limit_exceeded=2 accounts decreased, limit is 1"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 2, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_direction_count_limit_that_is_not_a_number() {
+    for flag in ["--max-increased", "--max-decreased"] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+}
+
+#[test]
+fn help_mentions_direction_count_limits() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-increased"));
+    assert!(text.contains("--max-decreased"));
+}
