@@ -37,6 +37,8 @@ fn runbook_names_the_cli_commands() {
         "--max-removed-account",
         "--max-increase",
         "--max-decrease",
+        "--max-increased",
+        "--max-decreased",
         "solvency",
         "verifyInclusionProof",
         "verifySumProof",

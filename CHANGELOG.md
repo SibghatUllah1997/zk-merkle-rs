@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24
+
+- `SumDiffLimits` gains `max_increased` and `max_decreased`, checked after the per-account rise and fall caps. They fail when too many existing balances move one way, even if each move and the flow totals still pass. Added and removed accounts are ignored.
+- `merkle sum-diff --max-increased <n> --max-decreased <n>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-23
 
 - `SumDiffLimits` gains `max_increase` and `max_decrease`, checked after the per-account open and close caps. They fail when one existing balance rises or falls too far, even if a move of that size the other way is still allowed. Added and removed accounts are ignored.

@@ -145,3 +145,5 @@ not rebuild a tree, so it works on unsorted exports too.
 79. [x] Add `--largest-flows` to `sum-diff` so those accounts print as `largest_increase` and `largest_decrease` (2026-12-22)
 80. [x] Add per-account increase and decrease limits so one balance jumping or crashing can fail even when the other direction is still allowed (2026-12-23)
 81. [x] Add `--max-increase` and `--max-decrease` to `sum-diff` (2026-12-23)
+82. [x] Add increase and decrease count limits so too many existing balances moving one way can fail even when each move and the flow totals still pass (2026-12-24)
+83. [x] Add `--max-increased` and `--max-decreased` to `sum-diff` (2026-12-24)
