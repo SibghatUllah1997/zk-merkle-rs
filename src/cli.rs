@@ -1259,6 +1259,7 @@ pub fn run(command: Command) -> Result<String, CliError> {
                 max_decrease,
                 max_increased,
                 max_decreased,
+                max_changed: None,
             },
             SumDiffCliView {
                 summary,
@@ -1592,6 +1593,7 @@ struct SumDiffCliLimits {
     max_decrease: Option<u128>,
     max_increased: Option<usize>,
     max_decreased: Option<usize>,
+    max_changed: Option<usize>,
 }
 
 /// Optional one-line extras that `sum-diff` can print after the diff.
@@ -1664,6 +1666,7 @@ fn run_sum_diff(
             max_decrease: cli_limits.max_decrease,
             max_increased: cli_limits.max_increased,
             max_decreased: cli_limits.max_decreased,
+            max_changed: cli_limits.max_changed,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {

@@ -448,6 +448,8 @@ pub struct SumDiffLimits {
     pub max_increased: Option<usize>,
     /// Most existing accounts whose balance may fall.
     pub max_decreased: Option<usize>,
+    /// Most existing accounts whose balance may move, either way.
+    pub max_changed: Option<usize>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -568,6 +570,13 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: usize,
     },
+    /// More existing accounts moved than allowed, either way.
+    TooManyChanged {
+        /// Accounts whose balance moved.
+        changed: usize,
+        /// The limit that was set.
+        max: usize,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -658,6 +667,9 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::TooManyDecreased { decreased, max } => {
                 write!(f, "{decreased} accounts decreased, limit is {max}")
             }
+            SumDiffViolation::TooManyChanged { changed, max } => {
+                write!(f, "{changed} accounts changed, limit is {max}")
+            }
         }
     }
 }
@@ -668,7 +680,7 @@ impl SumDiff {
     /// single-account move, inflow, outflow, added amount, removed amount,
     /// biggest added account, biggest removed account, biggest single-account
     /// rise, biggest single-account fall, increased-account count,
-    /// decreased-account count).
+    /// decreased-account count, changed-account count).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -797,6 +809,12 @@ impl SumDiff {
             let decreased = self.decreased_count();
             if decreased > max {
                 found.push(SumDiffViolation::TooManyDecreased { decreased, max });
+            }
+        }
+        if let Some(max) = limits.max_changed {
+            let changed = self.changed.len();
+            if changed > max {
+                found.push(SumDiffViolation::TooManyChanged { changed, max });
             }
         }
         found
