@@ -425,6 +425,21 @@ caps how far one account may rise; `--max-increased` caps how many accounts
 may rise at all. The library fields are `max_increased` and `max_decreased`
 on `SumDiffLimits`.
 
+Those directional counts still allow a mix of rises and falls that stays
+under each cap. `--max-changed` looks at the same accounts and caps how
+many of them may move at all:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-changed 40
+```
+
+It fails with a line such as `limit_exceeded=50 accounts changed, limit is 40`.
+Added and removed accounts are ignored here too. A snapshot whose published
+total is flat, and whose increased and decreased counts still pass, can still
+trip it when too many existing balances moved either way. `--max-increased`
+caps how many accounts may rise; `--max-changed` caps how many may move at
+all. The library field is `max_changed` on `SumDiffLimits`.
+
 ## Solvency check against your own snapshot
 
 ```bash
