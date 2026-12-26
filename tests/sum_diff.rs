@@ -286,6 +286,7 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_increased: None,
         max_decreased: None,
         max_changed: None,
+        max_turnover: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -2033,4 +2034,234 @@ fn zero_changed_count_limit_accepts_identical_snapshots() {
         ..SumDiffLimits::default()
     };
     assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn turnover_is_inflow_plus_outflow() {
+    let before = [leaf(1, 100), leaf(2, 10), leaf(3, 50), leaf(4, 5)];
+    let after = [
+        leaf(1, 20),
+        leaf(2, 60),
+        leaf(3, 51),
+        leaf(4, 5),
+        leaf(5, 9),
+    ];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 51);
+    assert_eq!(diff.decreased_total(), 80);
+    assert_eq!(diff.turnover(), 131);
+}
+
+#[test]
+fn turnover_is_zero_without_changed_balances() {
+    let before = [leaf(1, 10)];
+    let after = [leaf(1, 10), leaf(2, 3)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.turnover(), 0);
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert_eq!(empty.turnover(), 0);
+}
+
+#[test]
+fn a_flat_total_can_still_have_turnover() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_total(), 10);
+    assert_eq!(diff.decreased_total(), 10);
+    assert_eq!(diff.turnover(), 20);
+}
+
+#[test]
+fn turnover_limit_catches_two_way_flow_even_when_each_direction_passes() {
+    // 50 up and 50 down stay under a cap of 50 each way, but 100 moved in total
+    let before = [leaf(1, 10), leaf(2, 60)];
+    let after = [leaf(1, 60), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 50);
+    assert_eq!(diff.decreased_total(), 50);
+    assert_eq!(diff.turnover(), 100);
+    let flows_only = SumDiffLimits {
+        max_inflow: Some(50),
+        max_outflow: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&flows_only).is_empty());
+    let limits = SumDiffLimits {
+        max_inflow: Some(50),
+        max_outflow: Some(50),
+        max_turnover: Some(80),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: 100,
+            max: 80
+        }]
+    );
+}
+
+#[test]
+fn turnover_limit_fails_a_mix_that_splits_across_directions() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let turnover_only = SumDiffLimits {
+        max_turnover: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&turnover_only),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: 20,
+            max: 10
+        }]
+    );
+    let inflow_only = SumDiffLimits {
+        max_inflow: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&inflow_only).is_empty());
+    let outflow_only = SumDiffLimits {
+        max_outflow: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&outflow_only).is_empty());
+}
+
+#[test]
+fn turnover_limit_accepts_a_total_at_the_limit() {
+    let diff = diff_sum_leaves(&[leaf(1, 10), leaf(2, 60)], &[leaf(1, 60), leaf(2, 10)]).unwrap();
+    assert_eq!(diff.turnover(), 100);
+    let at_limit = SumDiffLimits {
+        max_turnover: Some(100),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_turnover: Some(99),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 1);
+}
+
+#[test]
+fn turnover_limit_ignores_added_and_removed_accounts() {
+    let diff = diff_sum_leaves(
+        &[leaf(1, 1_000), leaf(2, 50)],
+        &[leaf(3, 1_000), leaf(4, 50)],
+    )
+    .unwrap();
+    let limits = SumDiffLimits {
+        max_turnover: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn turnover_limit_catches_a_flat_swap() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 20), leaf(4, 20)];
+    let after = [leaf(1, 20), leaf(2, 20), leaf(3, 10), leaf(4, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.increased_total(), 20);
+    assert_eq!(diff.decreased_total(), 20);
+    assert_eq!(diff.turnover(), 40);
+    let limits = SumDiffLimits {
+        max_inflow: Some(20),
+        max_outflow: Some(20),
+        max_turnover: Some(30),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: 40,
+            max: 30
+        }]
+    );
+}
+
+#[test]
+fn a_turnover_limit_fails_a_pure_rise_and_a_pure_fall() {
+    let rise = diff_sum_leaves(&[leaf(1, 60)], &[leaf(1, 100)]).unwrap();
+    let limits = SumDiffLimits {
+        max_turnover: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        rise.check_limits(&limits),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: 40,
+            max: 20
+        }]
+    );
+    let drop = diff_sum_leaves(&[leaf(1, 100)], &[leaf(1, 60)]).unwrap();
+    assert_eq!(
+        drop.check_limits(&limits),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: 40,
+            max: 20
+        }]
+    );
+}
+
+#[test]
+fn turnover_violations_read_clearly_and_come_after_the_changed_count() {
+    let before = [leaf(1, 10), leaf(2, 10), leaf(3, 100)];
+    let after = [leaf(1, 11), leaf(2, 12), leaf(3, 10), leaf(4, 90)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_changed: Some(1),
+        max_turnover: Some(10),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            "3 accounts changed, limit is 1".to_string(),
+            "turnover of 93, limit is 10".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn zero_turnover_limit_accepts_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    let limits = SumDiffLimits {
+        max_turnover: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn turnover_limit_treats_an_overflowing_sum_as_over_any_cap() {
+    // inflow and outflow each fit in u128, but together they do not
+    let before = [leaf(1, 0), leaf(2, u128::MAX)];
+    let after = [leaf(1, u128::MAX), leaf(2, 0)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), u128::MAX);
+    assert_eq!(diff.decreased_total(), u128::MAX);
+    assert_eq!(diff.turnover(), u128::MAX);
+    let limits = SumDiffLimits {
+        max_turnover: Some(u128::MAX),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::TurnoverTooLarge {
+            turnover: u128::MAX,
+            max: u128::MAX
+        }]
+    );
 }

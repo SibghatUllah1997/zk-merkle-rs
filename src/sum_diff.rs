@@ -185,6 +185,28 @@ impl SumDiff {
         self.total_direction(SumChangeDirection::Decreased)
     }
 
+    /// How much value moved among existing accounts, both ways.
+    ///
+    /// This is inflow plus outflow. Added and removed accounts are ignored.
+    /// A swap that leaves the published total flat still shows the full
+    /// two-way movement. Saturates at `u128::MAX` if the two directional
+    /// totals cannot be added.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([1u8; 32], 55), SumLeaf::new([2u8; 32], 5)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.increased_total(), 15);
+    /// assert_eq!(diff.decreased_total(), 5);
+    /// assert_eq!(diff.turnover(), 20);
+    /// ```
+    pub fn turnover(&self) -> u128 {
+        self.increased_total()
+            .saturating_add(self.decreased_total())
+    }
+
     /// How much value the later snapshot holds in accounts that were not
     /// in the earlier one.
     ///
@@ -450,6 +472,8 @@ pub struct SumDiffLimits {
     pub max_decreased: Option<usize>,
     /// Most existing accounts whose balance may move, either way.
     pub max_changed: Option<usize>,
+    /// Largest combined rise and fall across changed accounts that is still accepted.
+    pub max_turnover: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -577,6 +601,13 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: usize,
     },
+    /// Changed balances moved too much value in total, both ways.
+    TurnoverTooLarge {
+        /// Inflow plus outflow.
+        turnover: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -670,6 +701,9 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::TooManyChanged { changed, max } => {
                 write!(f, "{changed} accounts changed, limit is {max}")
             }
+            SumDiffViolation::TurnoverTooLarge { turnover, max } => {
+                write!(f, "turnover of {turnover}, limit is {max}")
+            }
         }
     }
 }
@@ -680,7 +714,7 @@ impl SumDiff {
     /// single-account move, inflow, outflow, added amount, removed amount,
     /// biggest added account, biggest removed account, biggest single-account
     /// rise, biggest single-account fall, increased-account count,
-    /// decreased-account count, changed-account count).
+    /// decreased-account count, changed-account count, turnover).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -815,6 +849,23 @@ impl SumDiff {
             let changed = self.changed.len();
             if changed > max {
                 found.push(SumDiffViolation::TooManyChanged { changed, max });
+            }
+        }
+        if let Some(max) = limits.max_turnover {
+            let inflow = self.increased_total();
+            let outflow = self.decreased_total();
+            // A sum that does not fit in `u128` is over any cap, including
+            // `u128::MAX`. The reported figure saturates so the message stays
+            // a number.
+            let over = match inflow.checked_add(outflow) {
+                Some(turnover) => turnover > max,
+                None => true,
+            };
+            if over {
+                found.push(SumDiffViolation::TurnoverTooLarge {
+                    turnover: inflow.saturating_add(outflow),
+                    max,
+                });
             }
         }
         found
