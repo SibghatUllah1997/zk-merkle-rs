@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26
+
+- `SumDiff::turnover` is inflow plus outflow. `SumDiffLimits` gains `max_turnover`, checked after the changed-account count. It fails when existing balances move too much value both ways, even if each direction's flow still passes. Added and removed accounts are ignored.
+- `merkle sum-diff --max-turnover <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-25
 
 - `SumDiffLimits` gains `max_changed`, checked after the directional account counts. It fails when too many existing balances move at all, even if each direction's count still passes. Added and removed accounts are ignored.

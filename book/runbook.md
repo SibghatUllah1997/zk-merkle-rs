@@ -440,6 +440,22 @@ trip it when too many existing balances moved either way. `--max-increased`
 caps how many accounts may rise; `--max-changed` caps how many may move at
 all. The library field is `max_changed` on `SumDiffLimits`.
 
+Those directional flow totals still allow a large two-way reallocation
+that stays under each cap. `--max-turnover` looks at the same changed
+accounts and caps inflow plus outflow:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-turnover 100000
+```
+
+It fails with a line such as `limit_exceeded=turnover of 180000, limit is 100000`.
+Added and removed accounts are ignored here too. A snapshot whose published
+total is flat, and whose inflow and outflow still pass, can still trip it
+when existing balances moved too much value both ways. `--max-inflow` caps
+how far risen balances may move in total; `--max-turnover` caps both
+directions together. The library has `SumDiff::turnover` and the
+`max_turnover` field of `SumDiffLimits`.
+
 ## Solvency check against your own snapshot
 
 ```bash
