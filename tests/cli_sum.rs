@@ -2826,3 +2826,182 @@ fn help_mentions_changed_count_limit() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("--max-changed"));
 }
+
+#[test]
+fn sum_diff_within_turnover_limit_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-ok-old.csv",
+        &[(1, 10), (2, 60)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-ok-new.csv",
+        &[(1, 60), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-turnover",
+            "100",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_turnover_limit_fails_even_when_each_direction_passes() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-over-old.csv",
+        &[(1, 10), (2, 60)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-over-new.csv",
+        &[(1, 60), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "50",
+            "--max-outflow",
+            "50",
+            "--max-turnover",
+            "80",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=turnover of 100, limit is 80"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_turnover_limit_follows_the_summary_and_flows_lines() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-sum-old.csv",
+        &[(1, 10), (2, 60)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-sum-new.csv",
+        &[(1, 60), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--flows",
+            "--max-turnover",
+            "80",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=0 removed=0 changed=2 unchanged=0 net=0\ninflow=50 outflow=50\nlimit_exceeded=turnover of 100, limit is 80"
+    );
+}
+
+#[test]
+fn sum_diff_turnover_limit_ignores_added_and_removed_accounts() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-skip-old.csv",
+        &[(1, 1_000)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-skip-new.csv",
+        &[(2, 1_000)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-turnover",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_turnover_limit_catches_a_flat_swap() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-swap-old.csv",
+        &[(1, 10), (2, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-turnover-swap-new.csv",
+        &[(1, 20), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-inflow",
+            "10",
+            "--max-outflow",
+            "10",
+            "--max-turnover",
+            "10",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=turnover of 20, limit is 10"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_turnover_limit_that_is_not_a_number() {
+    let out = merkle()
+        .args(["sum-diff", "a.csv", "b.csv", "--max-turnover", "lots"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn help_mentions_turnover_limit() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-turnover"));
+}
