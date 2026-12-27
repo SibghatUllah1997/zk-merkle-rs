@@ -41,6 +41,7 @@ fn runbook_names_the_cli_commands() {
         "--max-decreased",
         "--max-changed",
         "--max-turnover",
+        "--max-churn",
         "solvency",
         "verifyInclusionProof",
         "verifySumProof",

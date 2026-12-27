@@ -151,3 +151,5 @@ not rebuild a tree, so it works on unsorted exports too.
 85. [x] Add `--max-changed` to `sum-diff` (2026-12-25)
 86. [x] Add a turnover total and a turnover limit so two-way reallocation of existing balances can fail even when each direction's flow still passes (2026-12-26)
 87. [x] Add `--max-turnover` to `sum-diff` (2026-12-26)
+88. [x] Add a churn total and a churn-amount limit so a large appearance and disappearance of balances can fail even when each side still passes (2026-12-27)
+89. [x] Add `--max-churn` to `sum-diff` (2026-12-27)

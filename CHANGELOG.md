@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-27
+
+- `SumDiff::churn` is added amount plus removed amount. `SumDiffLimits` gains `max_churn`, checked after turnover. It fails when new and dropped accounts move too much value together, even if each side's amount still passes. Changed balances are ignored.
+- `merkle sum-diff --max-churn <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-26
 
 - `SumDiff::turnover` is inflow plus outflow. `SumDiffLimits` gains `max_turnover`, checked after the changed-account count. It fails when existing balances move too much value both ways, even if each direction's flow still passes. Added and removed accounts are ignored.

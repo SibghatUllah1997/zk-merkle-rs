@@ -456,6 +456,22 @@ how far risen balances may move in total; `--max-turnover` caps both
 directions together. The library has `SumDiff::turnover` and the
 `max_turnover` field of `SumDiffLimits`.
 
+Those added-amount and removed-amount totals still allow a large
+replacement that stays under each cap. `--max-churn` looks at the same
+new and dropped accounts and caps added amount plus removed amount:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-churn 100000
+```
+
+It fails with a line such as `limit_exceeded=churn of 180000, limit is 100000`.
+Changed balances are ignored here. A snapshot whose published total is
+flat, and whose added and removed amounts still pass, can still trip it
+when opens and closes moved too much value together. `--max-added-amount`
+caps how much value may appear in total; `--max-churn` caps both sides
+together. The library has `SumDiff::churn` and the `max_churn` field of
+`SumDiffLimits`.
+
 ## Solvency check against your own snapshot
 
 ```bash

@@ -3005,3 +3005,182 @@ fn help_mentions_turnover_limit() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("--max-turnover"));
 }
+
+#[test]
+fn sum_diff_within_churn_limit_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-ok-old.csv",
+        &[(1, 40), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-ok-new.csv",
+        &[(2, 10), (3, 50)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-churn",
+            "90",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_churn_limit_fails_even_when_each_side_passes() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-over-old.csv",
+        &[(1, 40), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-over-new.csv",
+        &[(2, 10), (3, 50)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-amount",
+            "50",
+            "--max-removed-amount",
+            "40",
+            "--max-churn",
+            "80",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=churn of 90, limit is 80"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_churn_limit_follows_the_summary_and_churn_lines() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-sum-old.csv",
+        &[(1, 40), (2, 10)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-sum-new.csv",
+        &[(2, 10), (3, 50)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--churn",
+            "--max-churn",
+            "80",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=1 removed=1 changed=0 unchanged=1 net=+10\nadded_amount=50 removed_amount=40\nlimit_exceeded=churn of 90, limit is 80"
+    );
+}
+
+#[test]
+fn sum_diff_churn_limit_ignores_changed_balances() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-skip-old.csv",
+        &[(1, 10), (2, 20)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-skip-new.csv",
+        &[(1, 20), (2, 10)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-churn",
+            "0",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn sum_diff_churn_limit_catches_a_flat_replacement() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-swap-old.csv",
+        &[(1, 1_000)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxchurn-swap-new.csv",
+        &[(2, 1_000)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-added-amount",
+            "1000",
+            "--max-removed-amount",
+            "1000",
+            "--max-churn",
+            "1500",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=churn of 2000, limit is 1500"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_churn_limit_that_is_not_a_number() {
+    let out = merkle()
+        .args(["sum-diff", "a.csv", "b.csv", "--max-churn", "lots"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn help_mentions_churn_limit() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-churn"));
+}
