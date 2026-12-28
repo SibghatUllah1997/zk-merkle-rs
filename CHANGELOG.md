@@ -3,6 +3,7 @@
 ## 2026-12-29
 
 - `MerkleRoot` implements `FromStr`, so a printed root reads back with `str::parse`. `TryFrom<&str>` stays and gives the same result. This also clears the `try_from_instead_of_from_str` lint that failed CI on Rust 1.101.
+- The `wasm` module documents itself in one place, so its `Verdict` link builds without warnings on both Rust 1.100 and 1.101.
 
 ## 2026-12-28
 

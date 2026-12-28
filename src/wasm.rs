@@ -2,7 +2,7 @@
 //!
 //! A user who downloads their proof of reserves should not have to install a
 //! CLI to check it. These functions take the same text the `merkle` CLI
-//! prints and answer with a [`Verdict`](crate::wasm::Verdict), so a static page can verify a proof
+//! prints and answer with a [`Verdict`], so a static page can verify a proof
 //! entirely client side.
 //!
 //! Every input is a string on purpose: hex roots and decimal totals survive a

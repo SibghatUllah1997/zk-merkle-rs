@@ -99,7 +99,6 @@ pub mod solvency;
 pub mod sum;
 /// Merkle tree construction, typed roots, and leaf metadata.
 pub mod tree;
-/// wasm-bindgen entry points that verify inclusion proofs in a browser.
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
