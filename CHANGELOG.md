@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-28
+
+- `SumDiff::volume` is turnover plus churn. `SumDiffLimits` gains `max_volume`, checked after churn. It fails when changed, new and dropped accounts move too much value together, even if each bucket still passes.
+- `merkle sum-diff --max-volume <amount>` prints the diff, adds a `limit_exceeded=` line per broken limit, and exits 1. A limit that is not a number exits 2.
+
 ## 2026-12-27
 
 - `SumDiff::churn` is added amount plus removed amount. `SumDiffLimits` gains `max_churn`, checked after turnover. It fails when new and dropped accounts move too much value together, even if each side's amount still passes. Changed balances are ignored.

@@ -472,6 +472,22 @@ caps how much value may appear in total; `--max-churn` caps both sides
 together. The library has `SumDiff::churn` and the `max_churn` field of
 `SumDiffLimits`.
 
+Those turnover and churn totals still allow a mix of reallocation and
+replacement that stays under each cap. `--max-volume` looks at both
+buckets and caps turnover plus churn:
+
+```bash
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-volume 100000
+```
+
+It fails with a line such as `limit_exceeded=volume of 180000, limit is 100000`.
+A snapshot whose published total is flat, and whose turnover and churn
+still pass, can still trip it when changed, new and dropped accounts
+moved too much value together. `--max-turnover` caps existing-balance
+moves; `--max-churn` caps opens and closes; `--max-volume` caps both
+buckets together. The library has `SumDiff::volume` and the
+`max_volume` field of `SumDiffLimits`.
+
 ## Solvency check against your own snapshot
 
 ```bash
