@@ -3184,3 +3184,153 @@ fn help_mentions_churn_limit() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("--max-churn"));
 }
+
+#[test]
+fn sum_diff_within_volume_limit_prints_the_diff_and_succeeds() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-ok-old.csv",
+        &[(1, 10), (2, 20), (3, 30)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-ok-new.csv",
+        &[(1, 20), (2, 10), (4, 30)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-volume",
+            "80",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("kind=sum-diff"));
+}
+
+#[test]
+fn sum_diff_past_a_volume_limit_fails_even_when_each_bucket_passes() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-over-old.csv",
+        &[(1, 10), (2, 60), (3, 50)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-over-new.csv",
+        &[(1, 60), (2, 10), (4, 50)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-turnover",
+            "100",
+            "--max-churn",
+            "100",
+            "--max-volume",
+            "150",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=volume of 200, limit is 150"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_volume_limit_follows_the_summary_and_churn_lines() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-sum-old.csv",
+        &[(1, 10), (2, 20), (3, 30)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-sum-new.csv",
+        &[(1, 20), (2, 10), (4, 30)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--summary",
+            "--churn",
+            "--max-volume",
+            "50",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr.trim_end(),
+        "added=1 removed=1 changed=2 unchanged=0 net=0\nadded_amount=30 removed_amount=30\nlimit_exceeded=volume of 80, limit is 50"
+    );
+}
+
+#[test]
+fn sum_diff_volume_limit_catches_a_flat_swap_and_a_replacement() {
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-mix-old.csv",
+        &[(1, 10), (2, 20), (3, 1_000)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-maxvol-mix-new.csv",
+        &[(1, 20), (2, 10), (4, 1_000)],
+    );
+    let out = merkle()
+        .args([
+            "sum-diff",
+            old.to_str().unwrap(),
+            new.to_str().unwrap(),
+            "--max-turnover",
+            "20",
+            "--max-churn",
+            "2000",
+            "--max-volume",
+            "1500",
+        ])
+        .output()
+        .expect("run merkle");
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(&new);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("limit_exceeded=volume of 2020, limit is 1500"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
+}
+
+#[test]
+fn sum_diff_rejects_a_volume_limit_that_is_not_a_number() {
+    let out = merkle()
+        .args(["sum-diff", "a.csv", "b.csv", "--max-volume", "lots"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn help_mentions_volume_limit() {
+    let out = merkle().arg("help").output().expect("run merkle");
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--max-volume"));
+}
