@@ -256,6 +256,27 @@ impl SumDiff {
         self.added_total().saturating_add(self.removed_total())
     }
 
+    /// How much value moved in total: changed balances plus opens and closes.
+    ///
+    /// This is turnover plus churn. A mix of reallocating existing accounts
+    /// and replacing them still shows the full movement, even when the
+    /// published total is flat. Saturates at `u128::MAX` if the two buckets
+    /// cannot be added.
+    ///
+    /// ```
+    /// use merkle_tree::sum::{diff_sum_leaves, SumLeaf};
+    ///
+    /// let before = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([2u8; 32], 10)];
+    /// let after = [SumLeaf::new([2u8; 32], 25), SumLeaf::new([3u8; 32], 5)];
+    /// let diff = diff_sum_leaves(&before, &after).expect("unique ids");
+    /// assert_eq!(diff.turnover(), 15);
+    /// assert_eq!(diff.churn(), 45);
+    /// assert_eq!(diff.volume(), 60);
+    /// ```
+    pub fn volume(&self) -> u128 {
+        self.turnover().saturating_add(self.churn())
+    }
+
     fn leaf_amount_total(leaves: &[SumLeaf]) -> u128 {
         leaves
             .iter()
@@ -497,6 +518,8 @@ pub struct SumDiffLimits {
     pub max_turnover: Option<u128>,
     /// Largest combined appearance and disappearance of balances that is still accepted.
     pub max_churn: Option<u128>,
+    /// Largest combined movement of changed, new, and dropped balances that is still accepted.
+    pub max_volume: Option<u128>,
 }
 
 /// One limit from [`SumDiffLimits`] that a diff went past.
@@ -638,6 +661,13 @@ pub enum SumDiffViolation {
         /// The limit that was set.
         max: u128,
     },
+    /// Changed, new, and dropped balances moved too much value in total.
+    VolumeTooLarge {
+        /// Turnover plus churn.
+        volume: u128,
+        /// The limit that was set.
+        max: u128,
+    },
 }
 
 impl core::fmt::Display for SumDiffViolation {
@@ -737,6 +767,9 @@ impl core::fmt::Display for SumDiffViolation {
             SumDiffViolation::ChurnTooLarge { churn, max } => {
                 write!(f, "churn of {churn}, limit is {max}")
             }
+            SumDiffViolation::VolumeTooLarge { volume, max } => {
+                write!(f, "volume of {volume}, limit is {max}")
+            }
         }
     }
 }
@@ -747,7 +780,8 @@ impl SumDiff {
     /// single-account move, inflow, outflow, added amount, removed amount,
     /// biggest added account, biggest removed account, biggest single-account
     /// rise, biggest single-account fall, increased-account count,
-    /// decreased-account count, changed-account count, turnover, churn).
+    /// decreased-account count, changed-account count, turnover, churn,
+    /// volume).
     /// Empty means the diff is within bounds.
     ///
     /// ```
@@ -914,6 +948,28 @@ impl SumDiff {
             if over {
                 found.push(SumDiffViolation::ChurnTooLarge {
                     churn: added.saturating_add(removed),
+                    max,
+                });
+            }
+        }
+        if let Some(max) = limits.max_volume {
+            let inflow = self.increased_total();
+            let outflow = self.decreased_total();
+            let added = self.added_total();
+            let removed = self.removed_total();
+            // Turnover plus churn. A sum that does not fit in `u128` is over
+            // any cap, including `u128::MAX`. The reported figure saturates
+            // so the message stays a number.
+            let over = match (inflow.checked_add(outflow), added.checked_add(removed)) {
+                (Some(turnover), Some(churn)) => match turnover.checked_add(churn) {
+                    Some(volume) => volume > max,
+                    None => true,
+                },
+                _ => true,
+            };
+            if over {
+                found.push(SumDiffViolation::VolumeTooLarge {
+                    volume: self.volume(),
                     max,
                 });
             }

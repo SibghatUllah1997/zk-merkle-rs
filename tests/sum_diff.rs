@@ -288,6 +288,7 @@ fn growth_limits_come_after_the_shrink_limits_in_the_report() {
         max_changed: None,
         max_turnover: None,
         max_churn: None,
+        max_volume: None,
     };
     let found: Vec<String> = diff
         .check_limits(&limits)
@@ -2478,6 +2479,245 @@ fn churn_limit_treats_an_overflowing_sum_as_over_any_cap() {
         diff.check_limits(&limits),
         vec![SumDiffViolation::ChurnTooLarge {
             churn: u128::MAX,
+            max: u128::MAX
+        }]
+    );
+}
+
+#[test]
+fn volume_is_turnover_plus_churn() {
+    let before = [leaf(1, 40), leaf(2, 10), leaf(3, 5)];
+    let after = [leaf(2, 25), leaf(4, 7), leaf(5, 1)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), 15);
+    assert_eq!(diff.decreased_total(), 0);
+    assert_eq!(diff.turnover(), 15);
+    assert_eq!(diff.added_total(), 8);
+    assert_eq!(diff.removed_total(), 45);
+    assert_eq!(diff.churn(), 53);
+    assert_eq!(diff.volume(), 68);
+}
+
+#[test]
+fn volume_is_zero_without_any_movement() {
+    let leaves = [leaf(1, 10), leaf(2, 20)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    assert_eq!(diff.volume(), 0);
+    let empty = diff_sum_leaves(&[], &[]).unwrap();
+    assert_eq!(empty.volume(), 0);
+}
+
+#[test]
+fn volume_equals_turnover_when_nothing_opened_or_closed() {
+    let before = [leaf(1, 10), leaf(2, 20)];
+    let after = [leaf(1, 20), leaf(2, 10)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.churn(), 0);
+    assert_eq!(diff.turnover(), 20);
+    assert_eq!(diff.volume(), 20);
+}
+
+#[test]
+fn volume_equals_churn_when_no_balance_changed() {
+    let before = [leaf(1, 1_000)];
+    let after = [leaf(2, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.turnover(), 0);
+    assert_eq!(diff.churn(), 2_000);
+    assert_eq!(diff.volume(), 2_000);
+}
+
+#[test]
+fn a_flat_total_can_still_have_volume_from_both_buckets() {
+    // one existing account swaps 10, and a 1000-unit account is replaced
+    let before = [leaf(1, 10), leaf(2, 20), leaf(3, 1_000)];
+    let after = [leaf(1, 20), leaf(2, 10), leaf(4, 1_000)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.net_change(), SumNetChange::Unchanged);
+    assert_eq!(diff.turnover(), 20);
+    assert_eq!(diff.churn(), 2_000);
+    assert_eq!(diff.volume(), 2_020);
+}
+
+#[test]
+fn volume_limit_catches_mixed_movement_even_when_each_bucket_passes() {
+    // 50 of turnover and 50 of churn stay under a cap of 50 each, but 100 moved
+    let before = [leaf(1, 10), leaf(2, 60), leaf(3, 50)];
+    let after = [leaf(1, 60), leaf(2, 10), leaf(4, 50)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.turnover(), 100);
+    assert_eq!(diff.churn(), 100);
+    assert_eq!(diff.volume(), 200);
+    let buckets_only = SumDiffLimits {
+        max_turnover: Some(100),
+        max_churn: Some(100),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&buckets_only).is_empty());
+    let limits = SumDiffLimits {
+        max_turnover: Some(100),
+        max_churn: Some(100),
+        max_volume: Some(150),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: 200,
+            max: 150
+        }]
+    );
+}
+
+#[test]
+fn volume_limit_fails_a_mix_that_splits_across_turnover_and_churn() {
+    let before = [leaf(1, 10), leaf(2, 20), leaf(3, 30)];
+    let after = [leaf(1, 20), leaf(2, 10), leaf(4, 30)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.turnover(), 20);
+    assert_eq!(diff.churn(), 60);
+    assert_eq!(diff.volume(), 80);
+    let volume_only = SumDiffLimits {
+        max_volume: Some(50),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&volume_only),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: 80,
+            max: 50
+        }]
+    );
+    let turnover_only = SumDiffLimits {
+        max_turnover: Some(20),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&turnover_only).is_empty());
+    let churn_only = SumDiffLimits {
+        max_churn: Some(60),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&churn_only).is_empty());
+}
+
+#[test]
+fn volume_limit_accepts_a_total_at_the_limit() {
+    let before = [leaf(1, 10), leaf(2, 20), leaf(3, 30)];
+    let after = [leaf(1, 20), leaf(2, 10), leaf(4, 30)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.volume(), 80);
+    let at_limit = SumDiffLimits {
+        max_volume: Some(80),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&at_limit).is_empty());
+    let tighter = SumDiffLimits {
+        max_volume: Some(79),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(diff.check_limits(&tighter).len(), 1);
+}
+
+#[test]
+fn volume_limit_catches_pure_turnover_and_pure_churn() {
+    let swap = diff_sum_leaves(&[leaf(1, 10), leaf(2, 20)], &[leaf(1, 20), leaf(2, 10)]).unwrap();
+    let limits = SumDiffLimits {
+        max_volume: Some(10),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        swap.check_limits(&limits),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: 20,
+            max: 10
+        }]
+    );
+    let replace = diff_sum_leaves(&[leaf(1, 1_000)], &[leaf(2, 1_000)]).unwrap();
+    assert_eq!(
+        replace.check_limits(&limits),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: 2_000,
+            max: 10
+        }]
+    );
+}
+
+#[test]
+fn volume_violations_read_clearly_and_come_after_churn() {
+    let before = [leaf(1, 100), leaf(2, 10)];
+    let after = [leaf(2, 100), leaf(3, 90)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    let limits = SumDiffLimits {
+        max_churn: Some(50),
+        max_volume: Some(100),
+        ..SumDiffLimits::default()
+    };
+    let found: Vec<String> = diff
+        .check_limits(&limits)
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            "churn of 190, limit is 50".to_string(),
+            "volume of 280, limit is 100".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn zero_volume_limit_accepts_identical_snapshots() {
+    let leaves = [leaf(1, 40), leaf(2, 10)];
+    let diff = diff_sum_leaves(&leaves, &leaves).unwrap();
+    let limits = SumDiffLimits {
+        max_volume: Some(0),
+        ..SumDiffLimits::default()
+    };
+    assert!(diff.check_limits(&limits).is_empty());
+}
+
+#[test]
+fn volume_limit_treats_an_overflowing_sum_as_over_any_cap() {
+    // turnover and churn each fit in u128, but together they do not
+    let before = [leaf(1, 0), leaf(2, u128::MAX)];
+    let after = [leaf(1, u128::MAX), leaf(3, 0)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.increased_total(), u128::MAX);
+    assert_eq!(diff.decreased_total(), 0);
+    assert_eq!(diff.turnover(), u128::MAX);
+    assert_eq!(diff.added_total(), 0);
+    assert_eq!(diff.removed_total(), u128::MAX);
+    assert_eq!(diff.churn(), u128::MAX);
+    assert_eq!(diff.volume(), u128::MAX);
+    let limits = SumDiffLimits {
+        max_volume: Some(u128::MAX),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: u128::MAX,
+            max: u128::MAX
+        }]
+    );
+}
+
+#[test]
+fn volume_limit_treats_an_overflowing_turnover_as_over_any_cap() {
+    let before = [leaf(1, 0), leaf(2, u128::MAX)];
+    let after = [leaf(1, u128::MAX), leaf(2, 0)];
+    let diff = diff_sum_leaves(&before, &after).unwrap();
+    assert_eq!(diff.turnover(), u128::MAX);
+    assert_eq!(diff.churn(), 0);
+    let limits = SumDiffLimits {
+        max_volume: Some(u128::MAX),
+        ..SumDiffLimits::default()
+    };
+    assert_eq!(
+        diff.check_limits(&limits),
+        vec![SumDiffViolation::VolumeTooLarge {
+            volume: u128::MAX,
             max: u128::MAX
         }]
     );

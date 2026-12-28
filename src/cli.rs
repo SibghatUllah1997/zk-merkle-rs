@@ -1702,6 +1702,7 @@ fn run_sum_diff(
             max_changed: cli_limits.max_changed,
             max_turnover: cli_limits.max_turnover,
             max_churn: cli_limits.max_churn,
+            max_volume: None,
         };
         let violations = diff.check_limits(&limits);
         if violations.is_empty() {
