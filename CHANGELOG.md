@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29
+
+- `MerkleRoot` implements `FromStr`, so a printed root reads back with `str::parse`. `TryFrom<&str>` stays and gives the same result. This also clears the `try_from_instead_of_from_str` lint that failed CI on Rust 1.101.
+
 ## 2026-12-28
 
 - `SumDiff::volume` is turnover plus churn. `SumDiffLimits` gains `max_volume`, checked after churn. It fails when changed, new and dropped accounts move too much value together, even if each bucket still passes.

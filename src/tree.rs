@@ -80,10 +80,26 @@ impl<'a> core::convert::TryFrom<&'a [u8]> for MerkleRoot {
     }
 }
 
+/// Parses the same input as [`MerkleRoot::from_hex`], so a root printed with
+/// `Display` reads back with `str::parse`.
+///
+/// ```
+/// use merkle_tree::{MerkleRoot, MerkleTree};
+///
+/// let root = MerkleRoot::from(MerkleTree::from_leaves(["a", "b"]).root().unwrap());
+/// assert_eq!(root.to_string().parse::<MerkleRoot>().unwrap(), root);
+/// ```
+impl core::str::FromStr for MerkleRoot {
+    type Err = HexError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        MerkleRoot::from_hex(s)
+    }
+}
+
 impl<'a> core::convert::TryFrom<&'a str> for MerkleRoot {
     type Error = HexError;
     fn try_from(value: &'a str) -> Result<Self, Self::Error> {
-        MerkleRoot::from_hex(value)
+        value.parse()
     }
 }
 
@@ -958,6 +974,21 @@ mod tests {
             })
         ));
         assert!(MerkleRoot::from_hex("not-hex").is_err());
+    }
+
+    #[test]
+    fn merkle_root_parses_what_display_prints() {
+        let root = MerkleRoot([0xab; 32]);
+        let hex = root.to_string();
+        assert_eq!(hex.parse::<MerkleRoot>(), Ok(root));
+        assert_eq!(format!("0x{hex}").parse::<MerkleRoot>(), Ok(root));
+
+        for bad in ["", "abcd", "not-hex", &hex[2..]] {
+            let parsed = bad.parse::<MerkleRoot>();
+            assert!(parsed.is_err(), "{bad:?}");
+            assert_eq!(parsed, MerkleRoot::try_from(bad));
+            assert_eq!(parsed, MerkleRoot::from_hex(bad));
+        }
     }
 
     #[test]
