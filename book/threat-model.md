@@ -69,7 +69,7 @@ A root is a snapshot. Solvency can change the moment after it is hashed.
   against last week's root learns nothing about now
 
 Publish the snapshot time, and prefer frequent roots (or a live log of
-roots) over a single quarterly PDF. `committed_root` binds a plain tree
+roots) over a single quarterly PDF. `commitment` binds a plain tree
 to its leaf count, and `commit_sum_root` binds a sum tree's
 `(hash, total)` the same way. Neither wrap includes a timestamp. Put the
 time next to the hex in the announcement, not only inside a proof file.

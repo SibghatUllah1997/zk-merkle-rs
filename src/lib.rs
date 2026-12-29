@@ -13,22 +13,24 @@
 //! let tree = MerkleTree::from_leaves(leaves);
 //! let collected: MerkleTree = ["a", "b", "c", "d"].into_iter().collect();
 //! assert_eq!(tree.root(), collected.root());
-//! let root = tree.root().expect("root");
+//!
+//! // Publish this: the root together with the number of leaves.
+//! let commitment = tree.commitment().expect("not empty");
 //!
 //! // Create and verify a proof for the leaf at index 2 ("c")
-//! let proof = tree.prove(2).expect("proof");
-//! assert!(proof.verify(root));
+//! let proof = tree.prove_indexed(2).expect("proof");
+//! assert!(proof.verify(&commitment));
 //!
 //! // Or verify using the free function with raw leaf data:
-//! assert!(verify_inclusion(b"c", &proof.steps, root));
+//! assert!(verify_inclusion(b"c", 2, proof.steps(), &commitment));
 //!
 //! // Naive multiproof: independent paths, no sibling sharing
 //! let multi = tree.prove_many([0, 2]).expect("in range");
-//! assert!(multi.verify(root));
+//! assert!(multi.verify(&commitment));
 //!
 //! // Compact multiproof: overlapping siblings stored once
 //! let compact = tree.prove_compact([0, 2]).expect("in range");
-//! assert!(compact.verify(root));
+//! assert!(compact.verify(&commitment));
 //! ```
 //!
 //! Design choices:
@@ -36,8 +38,9 @@
 //! - Internal node hash: H(0x01 || left || right)
 //! - Odd layers are padded by duplicating the last element (except a single-leaf
 //!   tree, whose root is exactly the leaf hash)
-//! - [`MerkleTree::committed_root`] binds the root to the leaf count, so a
-//!   duplicated last leaf cannot pass as a different tree
+//! - [`MerkleTree::commitment`] binds the root to the leaf count, and `verify`
+//!   checks against that, so a duplicated last leaf cannot pass as a different
+//!   tree; `matches_root` is the weaker check against a bare root
 //! - Hash function: sha2::Sha256 (audited crate; no hand-rolled crypto)
 //! - Domain tags: [`DomainKind`] names the `0x00`/`0x01`/`0x02` prefixes and
 //!   the reserved Poseidon/Rescue values
@@ -52,6 +55,7 @@
 //! - [`hashing`] — domain-separated SHA-256, BLAKE3, Poseidon, and hex helpers
 //! - [`error`] — length, hex, proof-step, and placeholder-hash errors
 //! - [`proof`] — inclusion proofs, naive and compact multiproofs, verification
+//! - [`commitment`] — [`TreeCommitment`], the root and leaf count a verifier holds
 //! - [`tree`] — [`MerkleTree`], [`MerkleRoot`], and a contiguous hash buffer
 //! - [`cache`] — [`ProofIndexCache`] for many proofs from one tree
 //! - [`chunk`] — split byte buffers into fixed-size leaves
@@ -79,6 +83,8 @@ pub mod cli;
 pub mod cache;
 /// Split byte buffers into fixed-size Merkle-tree leaves.
 pub mod chunk;
+/// A root bound to its leaf count, the value proofs are verified against.
+pub mod commitment;
 /// Recoverable conversion and parse errors.
 pub mod error;
 /// Compile-time crate feature flags for this build.
@@ -106,6 +112,7 @@ pub use cache::ProofIndexCache;
 #[cfg(feature = "std")]
 pub use chunk::chunk_reader;
 pub use chunk::{chunk_bytes, chunk_bytes_owned, chunk_count, ChunkSizeError, Chunks};
+pub use commitment::{ParseCommitmentError, TreeCommitment};
 pub use error::{
     try_array32, HashNotImplemented, HexError, LengthError, ParseStepsError, UnknownAlgorithm,
 };
@@ -123,10 +130,10 @@ pub use hashing::{poseidon_hash_leaf, poseidon_hash_nodes};
 pub use hashing::{rescue_hash_leaf, rescue_hash_nodes};
 pub use log::{LogCheckpoint, MerkleLog};
 pub use proof::{
-    parse_proof_steps, proof_depth, verify_compact, verify_inclusion, verify_inclusion_compact,
+    parse_proof_steps, proof_depth, verify_inclusion, verify_inclusion_compact,
     verify_inclusion_compact_with, verify_inclusion_many, verify_inclusion_many_with,
-    verify_inclusion_with, verify_multiproof, CompactMultiProof, InclusionProof,
-    IndexedInclusionProof, MultiProof, ProofStep, SiblingSide,
+    verify_inclusion_with, CompactMultiProof, InclusionProof, IndexedInclusionProof, MultiProof,
+    ProofStep, SiblingSide,
 };
 #[cfg(feature = "zk-range")]
 pub use range::{

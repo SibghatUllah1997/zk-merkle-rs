@@ -37,6 +37,7 @@ cargo run --bin merkle -- prove --index 2 a b c d
 
 ```text
 root=<64 hex>
+commitment=<leaf count>:<64 hex>
 index=<n>
 leaf_hash=<64 hex>
 steps=R:<hex>,L:<hex>
@@ -47,14 +48,19 @@ steps=R:<hex>,L:<hex>
 ## Verify a proof
 
 ```bash
-cargo run --bin merkle -- verify --leaf c --root <root-hex> --steps <L|R:hex,...>
+cargo run --bin merkle -- verify --leaf c --commitment <n:hex> --index 2 --steps <L|R:hex,...>
 ```
 
 `--leaf` is the original UTF-8 leaf, not the leaf hash. `--steps` may be
 omitted for a single-leaf tree. Prints `ok` or exits 1 with
 `verification failed`. A parse error (bad hex, unknown side) also exits 1.
 
-The root must come from a source you trust. The CLI does not fetch it.
+`--root <root-hex>` in place of `--commitment` and `--index` checks the path
+against a bare root. It prints `ok (path only, index and leaf count not
+checked)`, because a bare root cannot confirm either. Mixing the two is a
+usage error (exit 2).
+
+The commitment or root must come from a source you trust. The CLI does not fetch it.
 
 ## Merkle sum tree from CSV
 

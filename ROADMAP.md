@@ -155,3 +155,16 @@ not rebuild a tree, so it works on unsorted exports too.
 89. [x] Add `--max-churn` to `sum-diff` (2026-12-27)
 90. [x] Add a volume total and a volume limit so mixed reallocation and replacement of balances can fail even when turnover and churn each still pass (2026-12-28)
 91. [x] Add `--max-volume` to `sum-diff` (2026-12-28)
+
+## Phase 10: Hard to misuse
+
+The strict check used to be the one you had to know about. From here on the
+short name is the safe one, and anything weaker says so in its name.
+
+92. [x] Make `verify` check index and leaf count for single, naive and compact proofs, and rename the bare-root check to `matches_root` (2026-12-29)
+93. [ ] Do the same for the sum tree and the browser verifier
+94. [ ] Reject Poseidon hashes that are not canonical field elements
+95. [ ] Prove absence only against a tree that is itself shown to be sorted
+96. [ ] Keep the amount private in the range proof, and bind it to a sum-tree leaf
+97. [ ] Replace the separate `sum-diff` limit flags with one `--limit name=value`
+98. [ ] Build with the oldest supported Rust in CI

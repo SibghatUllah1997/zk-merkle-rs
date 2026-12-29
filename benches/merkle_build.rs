@@ -63,9 +63,9 @@ fn bench_multiproof(n: usize) -> (Duration, Duration) {
     let compact = tree.prove_compact(indices).expect("in range");
     let compact_time = start.elapsed();
 
-    let root = tree.root().expect("root");
-    assert!(naive.verify(root));
-    assert!(compact.verify(root));
+    let commitment = tree.commitment().expect("not empty");
+    assert!(naive.verify(&commitment));
+    assert!(compact.verify(&commitment));
     (naive_time, compact_time)
 }
 

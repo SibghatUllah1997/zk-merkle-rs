@@ -8,6 +8,7 @@
 #[cfg(not(feature = "std"))]
 use alloc::{string::String, vec::Vec};
 
+use crate::commitment::TreeCommitment;
 use crate::hashing::to_hex32;
 use crate::proof::{verify_inclusion, InclusionProof, IndexedInclusionProof};
 use crate::tree::MerkleTree;
@@ -145,6 +146,12 @@ impl MerkleLog {
         self.tree.root()
     }
 
+    /// Current root bound to the number of entries, or `None` for an empty
+    /// log. Proofs from this log verify against it.
+    pub fn commitment(&self) -> Option<TreeCommitment> {
+        self.tree.commitment()
+    }
+
     /// Current Merkle root as lowercase hex.
     pub fn root_hex(&self) -> Option<String> {
         self.tree.root_hex()
@@ -182,8 +189,10 @@ impl MerkleLog {
 
     /// Verify that stored entry `index` proves against the current root.
     pub fn verify_entry(&self, index: usize) -> bool {
-        match (self.entry(index), self.prove(index), self.root()) {
-            (Some(data), Some(proof), Some(root)) => verify_inclusion(data, &proof.steps, root),
+        match (self.entry(index), self.prove(index), self.commitment()) {
+            (Some(data), Some(proof), Some(commitment)) => {
+                verify_inclusion(data, index, &proof.steps, &commitment)
+            }
             _ => false,
         }
     }
@@ -319,7 +328,7 @@ mod tests {
         for i in 0..log.len() {
             assert!(log.verify_entry(i), "entry {i}");
             let proof = log.prove(i).unwrap();
-            assert!(proof.verify(root));
+            assert!(proof.matches_root(root));
             let indexed = log.prove_indexed(i).unwrap();
             assert_eq!(indexed.index, i);
             assert_eq!(log.entry(i).unwrap(), log.entries()[i].as_slice());

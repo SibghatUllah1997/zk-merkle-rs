@@ -28,17 +28,26 @@ fn build_prints_library_root() {
 #[test]
 fn prove_then_verify_via_the_binary() {
     let prove = stdout(merkle().args(["prove", "--index", "1", "w", "x", "y"]));
-    let root = prove
+    let commitment = prove
         .lines()
-        .find_map(|line| line.strip_prefix("root="))
-        .expect("root");
+        .find_map(|line| line.strip_prefix("commitment="))
+        .expect("commitment");
     let steps = prove
         .lines()
         .find_map(|line| line.strip_prefix("steps="))
         .expect("steps");
 
-    let verified =
-        stdout(merkle().args(["verify", "--leaf", "x", "--root", root, "--steps", steps]));
+    let verified = stdout(merkle().args([
+        "verify",
+        "--leaf",
+        "x",
+        "--commitment",
+        commitment,
+        "--index",
+        "1",
+        "--steps",
+        steps,
+    ]));
     assert_eq!(verified, "ok\n");
 }
 

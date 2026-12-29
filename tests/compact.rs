@@ -1,6 +1,6 @@
 //! Integration tests for compact multi-leaf proof generation and verification.
 
-use merkle_tree::{hash_leaf, hash_nodes, verify_compact, verify_inclusion_compact, MerkleTree};
+use merkle_tree::{hash_leaf, hash_nodes, verify_inclusion_compact, MerkleTree, TreeCommitment};
 
 fn leaves(n: usize) -> Vec<Vec<u8>> {
     (0..n).map(|i| format!("leaf-{i}").into_bytes()).collect()
@@ -110,27 +110,26 @@ fn compact_proofs_verify_for_every_subset_of_small_trees() {
     for n in 1..=8 {
         let data = leaves(n);
         let tree = MerkleTree::from_leaves(data.iter().map(|v| v.as_slice()));
-        let root = tree.root().expect("root");
+        let commitment = tree.commitment().expect("not empty");
         let all = tree.prove_compact_all();
-        assert!(all.verify(root));
-        assert!(verify_compact(&all, root));
+        assert!(all.verify(&commitment));
         let pairs: Vec<(usize, &[u8])> = data
             .iter()
             .enumerate()
             .map(|(i, v)| (i, v.as_slice()))
             .collect();
-        assert!(verify_inclusion_compact(pairs, &all, root));
+        assert!(verify_inclusion_compact(pairs, &all, &commitment));
 
         for i in 0..n {
             for j in i..n {
                 let compact = tree.prove_compact([i, j]).expect("in range");
-                assert!(compact.verify(root), "n={n} i={i} j={j}");
+                assert!(compact.verify(&commitment), "n={n} i={i} j={j}");
                 let pairs: Vec<(usize, &[u8])> = compact
                     .indices
                     .iter()
                     .map(|&k| (k, data[k].as_slice()))
                     .collect();
-                assert!(verify_inclusion_compact(pairs, &compact, root));
+                assert!(verify_inclusion_compact(pairs, &compact, &commitment));
             }
         }
     }
@@ -140,10 +139,10 @@ fn compact_proofs_verify_for_every_subset_of_small_trees() {
 fn compact_verifier_rejects_wrong_data_order_is_fine() {
     let leaves = ["alpha", "beta", "gamma", "delta", "epsilon"];
     let tree = MerkleTree::from_leaves(leaves.map(|s| s.as_bytes()));
-    let root = tree.root().expect("root");
+    let commitment = tree.commitment().expect("not empty");
     let compact = tree.prove_compact([4, 1, 3]).expect("in range");
     assert_eq!(compact.indices(), &[1, 3, 4]);
-    assert!(compact.verify(root));
+    assert!(compact.verify(&commitment));
 
     assert!(verify_inclusion_compact(
         [
@@ -152,7 +151,7 @@ fn compact_verifier_rejects_wrong_data_order_is_fine() {
             (3, b"delta".as_ref()),
         ],
         &compact,
-        root
+        &commitment
     ));
     assert!(!verify_inclusion_compact(
         [
@@ -161,32 +160,32 @@ fn compact_verifier_rejects_wrong_data_order_is_fine() {
             (3, b"delta".as_ref()),
         ],
         &compact,
-        root
+        &commitment
     ));
     assert!(!verify_inclusion_compact(
         [(1usize, b"beta".as_ref()), (3, b"delta".as_ref())],
         &compact,
-        root
+        &commitment
     ));
-    assert!(!compact.verify([0u8; 32]));
+    assert!(!compact.verify(&TreeCommitment::from_root(&[0u8; 32], 5)));
 }
 
 #[test]
 fn compact_tampered_sibling_or_leaf_count_fails() {
     let tree = MerkleTree::from_leaves(["a", "b", "c", "d", "e"]);
-    let root = tree.root().expect("root");
+    let commitment = tree.commitment().expect("not empty");
     let mut compact = tree.prove_compact([0, 4]).expect("in range");
-    assert!(compact.verify(root));
+    assert!(compact.verify(&commitment));
 
     compact.siblings[0][0] ^= 1;
-    assert!(!compact.verify(root));
+    assert!(!compact.verify(&commitment));
     compact.siblings[0][0] ^= 1;
-    assert!(compact.verify(root));
+    assert!(compact.verify(&commitment));
 
     compact.leaf_count += 1;
-    assert!(!compact.verify(root));
+    assert!(!compact.verify(&commitment));
     compact.leaf_count -= 1;
 
     compact.leaves[0][0] ^= 1;
-    assert!(!compact.verify(root));
+    assert!(!compact.verify(&commitment));
 }

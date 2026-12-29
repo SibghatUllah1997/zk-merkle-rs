@@ -4,6 +4,11 @@
 //! to (but not including) the root. Each step records whether the sibling sits
 //! on the left or the right so the verifier can rebuild the same parent hashes.
 //!
+//! There are two checks, and their names say how much they promise. `verify`
+//! takes a [`TreeCommitment`] and proves that a leaf sits at a given index of a
+//! tree with a known number of leaves. `matches_root` takes a bare root and only
+//! says that the hashes lead to it.
+//!
 //! [`MultiProof`] is a naive bundle of those single-leaf paths. Overlapping
 //! siblings are repeated. [`CompactMultiProof`] stores each shared sibling
 //! once and records the tree's leaf count so a verifier can apply the same
@@ -12,9 +17,11 @@
 #[cfg(not(feature = "std"))]
 use alloc::{string::String, vec::Vec};
 
+use crate::commitment::TreeCommitment;
 use crate::error::HashNotImplemented;
 use crate::error::ParseStepsError;
-use crate::hashing::{commit_root, to_hex32, try_from_hex32, HashAlgorithm, TreeHasher};
+use crate::hashing::{to_hex32, try_from_hex32, HashAlgorithm, TreeHasher};
+use crate::tree::parent_len;
 
 /// Direction of a sibling node in a proof step.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -123,31 +130,43 @@ pub struct InclusionProof {
 }
 
 impl InclusionProof {
-    /// Verify this SHA-256 proof against an expected root.
-    pub fn verify(&self, expected_root: [u8; 32]) -> bool {
-        self.verify_inner(TreeHasher::Sha256, expected_root)
+    /// Start from raw leaf data and a path, for example one read with
+    /// [`parse_proof_steps`].
+    pub fn from_leaf(leaf_data: &[u8], steps: Vec<ProofStep>) -> Self {
+        Self {
+            leaf_hash: TreeHasher::Sha256.leaf(leaf_data),
+            steps,
+        }
     }
 
-    /// Verify this proof against `expected_root` using `algorithm`.
+    /// `true` when this SHA-256 path leads to `root`.
+    ///
+    /// This does not say where the leaf sits or how many leaves there are: the
+    /// repeated last leaf of an odd tree passes too. Use
+    /// [`IndexedInclusionProof::verify`] when the root was published with its
+    /// leaf count.
+    pub fn matches_root(&self, root: [u8; 32]) -> bool {
+        self.rebuild_root(TreeHasher::Sha256) == root
+    }
+
+    /// Like [`Self::matches_root`], hashing the path with `algorithm`.
     ///
     /// Returns `Err` only for placeholder algorithms with no implementation.
-    pub fn verify_with(
+    pub fn matches_root_with(
         &self,
         algorithm: HashAlgorithm,
-        expected_root: [u8; 32],
+        root: [u8; 32],
     ) -> Result<bool, HashNotImplemented> {
-        Ok(self.verify_inner(TreeHasher::new(algorithm)?, expected_root))
+        Ok(self.rebuild_root(TreeHasher::new(algorithm)?) == root)
     }
 
-    pub(crate) fn verify_inner(&self, hasher: TreeHasher, expected_root: [u8; 32]) -> bool {
-        let mut acc = self.leaf_hash;
-        for step in &self.steps {
-            acc = match step.side {
+    fn rebuild_root(&self, hasher: TreeHasher) -> [u8; 32] {
+        self.steps
+            .iter()
+            .fold(self.leaf_hash, |acc, step| match step.side {
                 SiblingSide::Left => hasher.nodes(&step.sibling, &acc),
                 SiblingSide::Right => hasher.nodes(&acc, &step.sibling),
-            };
-        }
-        acc == expected_root
+            })
     }
 
     /// Leaf hash as lowercase hex.
@@ -202,63 +221,47 @@ pub struct IndexedInclusionProof {
 }
 
 impl IndexedInclusionProof {
-    /// Verify this SHA-256 proof against an expected root.
-    pub fn verify(&self, expected_root: [u8; 32]) -> bool {
-        self.proof.verify(expected_root)
-    }
-
-    /// Verify this proof against `expected_root` using `algorithm`.
-    pub fn verify_with(
-        &self,
-        algorithm: HashAlgorithm,
-        expected_root: [u8; 32],
-    ) -> Result<bool, HashNotImplemented> {
-        self.proof.verify_with(algorithm, expected_root)
-    }
-
-    /// Strictly verify this SHA-256 proof against a [`commit_root`]
-    /// commitment for a tree of `leaf_count` leaves.
+    /// Verify that this leaf sits at `index` in the committed tree, using
+    /// SHA-256.
     ///
-    /// On top of rebuilding the root, this checks that `index < leaf_count`,
-    /// that the proof has exactly [`proof_depth`] steps, and that every
-    /// step's side matches the bits of `index`. A proof for the right leaf
-    /// therefore cannot be replayed at another position or with a padded
-    /// copy of the last leaf.
+    /// The leaf count in `commitment` fixes the shape of the tree. So on top of
+    /// rebuilding the root, this checks that `index` is in range, that the path
+    /// has exactly [`proof_depth`] steps, and that every step sits on the side
+    /// that `index` asks for. An honest proof cannot be moved to another index,
+    /// cut short, or reused for the repeated last leaf of an odd tree.
     ///
     /// ```
     /// use merkle_tree::MerkleTree;
     ///
-    /// let tree = MerkleTree::from_leaves(["a", "b", "c"]);
-    /// let commitment = tree.committed_root().expect("root");
-    /// let proof = tree.prove_indexed(2).expect("proof");
-    /// assert!(proof.verify_committed(commitment, 3));
-    /// assert!(!proof.verify_committed(commitment, 4));
+    /// let three = MerkleTree::from_leaves(["a", "b", "c"]);
+    /// let four = MerkleTree::from_leaves(["a", "b", "c", "c"]);
+    /// let ghost = four.prove_indexed(3).expect("in range");
+    ///
+    /// // Same bare root, so the path alone cannot tell the two trees apart.
+    /// assert!(ghost.proof.matches_root(three.root().expect("not empty")));
+    /// assert!(!ghost.verify(&three.commitment().expect("not empty")));
     /// ```
-    pub fn verify_committed(&self, commitment: [u8; 32], leaf_count: usize) -> bool {
-        self.verify_committed_inner(TreeHasher::Sha256, commitment, leaf_count)
+    pub fn verify(&self, commitment: &TreeCommitment) -> bool {
+        self.verify_inner(TreeHasher::Sha256, commitment)
     }
 
-    /// Like [`Self::verify_committed`], hashing the path with `algorithm`.
-    pub fn verify_committed_with(
+    /// Like [`Self::verify`], hashing the path with `algorithm`.
+    pub fn verify_with(
         &self,
         algorithm: HashAlgorithm,
-        commitment: [u8; 32],
-        leaf_count: usize,
+        commitment: &TreeCommitment,
     ) -> Result<bool, HashNotImplemented> {
-        Ok(self.verify_committed_inner(TreeHasher::new(algorithm)?, commitment, leaf_count))
+        Ok(self.verify_inner(TreeHasher::new(algorithm)?, commitment))
     }
 
-    fn verify_committed_inner(
-        &self,
-        hasher: TreeHasher,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> bool {
+    fn verify_inner(&self, hasher: TreeHasher, commitment: &TreeCommitment) -> bool {
+        let Some(leaf_count) = commitment.leaves() else {
+            return false;
+        };
         if self.index >= leaf_count || self.proof.steps.len() != proof_depth(leaf_count) {
             return false;
         }
         let mut idx = self.index;
-        let mut acc = self.proof.leaf_hash;
         for step in &self.proof.steps {
             let expected_side = if idx % 2 == 1 {
                 SiblingSide::Left
@@ -268,13 +271,9 @@ impl IndexedInclusionProof {
             if step.side != expected_side {
                 return false;
             }
-            acc = match step.side {
-                SiblingSide::Left => hasher.nodes(&step.sibling, &acc),
-                SiblingSide::Right => hasher.nodes(&acc, &step.sibling),
-            };
             idx /= 2;
         }
-        commit_root(&acc, leaf_count as u64) == commitment
+        commitment.opens_to(&self.proof.rebuild_root(hasher))
     }
 
     /// Leaf hash as lowercase hex.
@@ -317,26 +316,49 @@ impl MultiProof {
         self.proofs.iter().map(|item| item.index).collect()
     }
 
-    /// Verify every contained proof against the same expected root.
+    /// Verify every contained proof against the same commitment.
     ///
-    /// An empty bundle is treated as vacuously true for any root.
-    pub fn verify(&self, expected_root: [u8; 32]) -> bool {
-        self.verify_inner(TreeHasher::Sha256, expected_root)
+    /// An empty bundle proves nothing, so it does not verify.
+    pub fn verify(&self, commitment: &TreeCommitment) -> bool {
+        self.verify_inner(TreeHasher::Sha256, commitment)
     }
 
-    /// Verify every contained proof against `expected_root` using `algorithm`.
+    /// Like [`Self::verify`], hashing every path with `algorithm`.
     pub fn verify_with(
         &self,
         algorithm: HashAlgorithm,
-        expected_root: [u8; 32],
+        commitment: &TreeCommitment,
     ) -> Result<bool, HashNotImplemented> {
-        Ok(self.verify_inner(TreeHasher::new(algorithm)?, expected_root))
+        Ok(self.verify_inner(TreeHasher::new(algorithm)?, commitment))
     }
 
-    fn verify_inner(&self, hasher: TreeHasher, expected_root: [u8; 32]) -> bool {
-        self.proofs
+    fn verify_inner(&self, hasher: TreeHasher, commitment: &TreeCommitment) -> bool {
+        !self.is_empty()
+            && self
+                .proofs
+                .iter()
+                .all(|item| item.verify_inner(hasher, commitment))
+    }
+
+    /// `true` when every contained path leads to `root`. The indices are not
+    /// checked; see [`InclusionProof::matches_root`].
+    ///
+    /// An empty bundle makes no claims and matches any root.
+    pub fn matches_root(&self, root: [u8; 32]) -> bool {
+        self.proofs.iter().all(|item| item.proof.matches_root(root))
+    }
+
+    /// Like [`Self::matches_root`], hashing every path with `algorithm`.
+    pub fn matches_root_with(
+        &self,
+        algorithm: HashAlgorithm,
+        root: [u8; 32],
+    ) -> Result<bool, HashNotImplemented> {
+        let hasher = TreeHasher::new(algorithm)?;
+        Ok(self
+            .proofs
             .iter()
-            .all(|item| item.proof.verify_inner(hasher, expected_root))
+            .all(|item| item.proof.rebuild_root(hasher) == root))
     }
 }
 
@@ -472,28 +494,60 @@ impl CompactMultiProof {
         true
     }
 
-    /// Verify this SHA-256 compact proof against an expected root.
+    /// Verify that every claimed leaf sits at its index in the committed tree,
+    /// using SHA-256.
     ///
-    /// An empty index list is treated as vacuously true for any root.
-    pub fn verify(&self, expected_root: [u8; 32]) -> bool {
-        self.verify_inner(TreeHasher::Sha256, expected_root)
+    /// The leaf count comes from `commitment`; a proof that claims another one
+    /// is rejected. An empty index list proves nothing, so it does not verify.
+    pub fn verify(&self, commitment: &TreeCommitment) -> bool {
+        self.verify_inner(TreeHasher::Sha256, commitment)
     }
 
-    /// Verify this compact proof against `expected_root` using `algorithm`.
+    /// Like [`Self::verify`], hashing with `algorithm`.
     pub fn verify_with(
         &self,
         algorithm: HashAlgorithm,
-        expected_root: [u8; 32],
+        commitment: &TreeCommitment,
     ) -> Result<bool, HashNotImplemented> {
-        Ok(self.verify_inner(TreeHasher::new(algorithm)?, expected_root))
+        Ok(self.verify_inner(TreeHasher::new(algorithm)?, commitment))
     }
 
-    pub(crate) fn verify_inner(&self, hasher: TreeHasher, expected_root: [u8; 32]) -> bool {
-        if !self.structure_ok() {
-            return false;
-        }
+    fn verify_inner(&self, hasher: TreeHasher, commitment: &TreeCommitment) -> bool {
+        commitment.leaves() == Some(self.leaf_count)
+            && self
+                .rebuild_root(hasher)
+                .map_or(false, |root| commitment.opens_to(&root))
+    }
+
+    /// `true` when the claimed leaves and siblings lead to `root`.
+    ///
+    /// The proof brings its own `leaf_count`, and a bare root cannot confirm it.
+    /// An empty index list makes no claims and matches any root.
+    pub fn matches_root(&self, root: [u8; 32]) -> bool {
+        self.matches_root_inner(TreeHasher::Sha256, root)
+    }
+
+    /// Like [`Self::matches_root`], hashing with `algorithm`.
+    pub fn matches_root_with(
+        &self,
+        algorithm: HashAlgorithm,
+        root: [u8; 32],
+    ) -> Result<bool, HashNotImplemented> {
+        Ok(self.matches_root_inner(TreeHasher::new(algorithm)?, root))
+    }
+
+    fn matches_root_inner(&self, hasher: TreeHasher, root: [u8; 32]) -> bool {
         if self.indices.is_empty() {
-            return true;
+            return self.leaves.is_empty();
+        }
+        self.rebuild_root(hasher) == Some(root)
+    }
+
+    /// Root implied by the claimed leaves, or `None` when the proof is
+    /// malformed, incomplete, has leftovers, or claims nothing.
+    fn rebuild_root(&self, hasher: TreeHasher) -> Option<[u8; 32]> {
+        if !self.structure_ok() || self.indices.is_empty() {
+            return None;
         }
 
         let mut known_idx = self.indices.clone();
@@ -508,7 +562,7 @@ impl CompactMultiProof {
             while i < known_idx.len() {
                 let idx = known_idx[i];
                 if idx >= layer_len {
-                    return false;
+                    return None;
                 }
                 let hash = known_hash[i];
                 let next = known_idx.get(i + 1).copied();
@@ -520,9 +574,7 @@ impl CompactMultiProof {
                         hasher.nodes(&hash, &right)
                     }
                     CompactSibling::External => {
-                        let Some(&sibling) = self.siblings.get(sib_pos) else {
-                            return false;
-                        };
+                        let &sibling = self.siblings.get(sib_pos)?;
                         sib_pos += 1;
                         if idx % 2 == 1 {
                             hasher.nodes(&sibling, &hash)
@@ -533,7 +585,7 @@ impl CompactMultiProof {
                 };
                 let parent = idx / 2;
                 if parents_idx.last().copied() == Some(parent) {
-                    return false;
+                    return None;
                 }
                 parents_idx.push(parent);
                 parents_hash.push(parent_hash);
@@ -541,10 +593,13 @@ impl CompactMultiProof {
             }
             known_idx = parents_idx;
             known_hash = parents_hash;
-            layer_len = (layer_len + 1) / 2;
+            layer_len = parent_len(layer_len);
         }
 
-        sib_pos == self.siblings.len() && known_hash.len() == 1 && known_hash[0] == expected_root
+        match known_hash.as_slice() {
+            [root] if sib_pos == self.siblings.len() => Some(*root),
+            _ => None,
+        }
     }
 }
 
@@ -567,30 +622,20 @@ impl core::fmt::Display for CompactMultiProof {
     }
 }
 
-/// Verify a naive multiproof against an expected root.
-pub fn verify_multiproof(proof: &MultiProof, expected_root: [u8; 32]) -> bool {
-    proof.verify(expected_root)
-}
-
-/// Verify a compact multiproof against an expected root.
-pub fn verify_compact(proof: &CompactMultiProof, expected_root: [u8; 32]) -> bool {
-    proof.verify(expected_root)
-}
-
 /// Verify that each `(index, leaf_data)` pair hashes to the compact proof's
-/// claimed leaf and that the proof reconstructs `expected_root`.
+/// claimed leaf and that the proof verifies against `commitment`.
 ///
 /// Indices may arrive in any order. Duplicates, extras, missing leaves, or a
-/// hash mismatch all fail. An empty iterator matches an empty proof.
+/// hash mismatch all fail, and so does an empty proof.
 pub fn verify_inclusion_compact<'a, I>(
     leaves: I,
     proof: &CompactMultiProof,
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> bool
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
 {
-    verify_inclusion_compact_inner(TreeHasher::Sha256, leaves, proof, expected_root)
+    verify_inclusion_compact_inner(TreeHasher::Sha256, leaves, proof, commitment)
 }
 
 /// Like [`verify_inclusion_compact`], but hashes leaves and nodes with `algorithm`.
@@ -598,17 +643,14 @@ pub fn verify_inclusion_compact_with<'a, I>(
     algorithm: HashAlgorithm,
     leaves: I,
     proof: &CompactMultiProof,
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> Result<bool, HashNotImplemented>
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
 {
     let hasher = TreeHasher::new(algorithm)?;
     Ok(verify_inclusion_compact_inner(
-        hasher,
-        leaves,
-        proof,
-        expected_root,
+        hasher, leaves, proof, commitment,
     ))
 }
 
@@ -616,7 +658,7 @@ fn verify_inclusion_compact_inner<'a, I>(
     hasher: TreeHasher,
     leaves: I,
     proof: &CompactMultiProof,
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> bool
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
@@ -634,20 +676,24 @@ where
             return false;
         }
     }
-    proof.verify_inner(hasher, expected_root)
+    proof.verify_inner(hasher, commitment)
 }
 
 /// Verify that each `(index, leaf_data)` pair matches the corresponding
 /// multiproof entry (same index and `hash_leaf`) and that the bundle
-/// verifies against `expected_root`.
+/// verifies against `commitment`.
 ///
 /// The iterator must yield the same number of items as `proof`, in the same
 /// order. Extra, missing, or reordered items fail.
-pub fn verify_inclusion_many<'a, I>(leaves: I, proof: &MultiProof, expected_root: [u8; 32]) -> bool
+pub fn verify_inclusion_many<'a, I>(
+    leaves: I,
+    proof: &MultiProof,
+    commitment: &TreeCommitment,
+) -> bool
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
 {
-    verify_inclusion_many_inner(TreeHasher::Sha256, leaves, proof, expected_root)
+    verify_inclusion_many_inner(TreeHasher::Sha256, leaves, proof, commitment)
 }
 
 /// Like [`verify_inclusion_many`], but hashes leaves and nodes with `algorithm`.
@@ -655,17 +701,14 @@ pub fn verify_inclusion_many_with<'a, I>(
     algorithm: HashAlgorithm,
     leaves: I,
     proof: &MultiProof,
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> Result<bool, HashNotImplemented>
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
 {
     let hasher = TreeHasher::new(algorithm)?;
     Ok(verify_inclusion_many_inner(
-        hasher,
-        leaves,
-        proof,
-        expected_root,
+        hasher, leaves, proof, commitment,
     ))
 }
 
@@ -673,7 +716,7 @@ fn verify_inclusion_many_inner<'a, I>(
     hasher: TreeHasher,
     leaves: I,
     proof: &MultiProof,
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> bool
 where
     I: IntoIterator<Item = (usize, &'a [u8])>,
@@ -695,41 +738,55 @@ where
     if count != proof.proofs.len() {
         return false;
     }
-    proof.verify_inner(hasher, expected_root)
+    proof.verify_inner(hasher, commitment)
 }
 
-/// Verify an inclusion proof using the original leaf data and expected root.
-pub fn verify_inclusion(leaf_data: &[u8], steps: &[ProofStep], expected_root: [u8; 32]) -> bool {
-    verify_inclusion_inner(TreeHasher::Sha256, leaf_data, steps, expected_root)
+/// Verify that `leaf_data` is the leaf at `index` in the committed tree.
+///
+/// ```
+/// use merkle_tree::{verify_inclusion, MerkleTree};
+///
+/// let tree = MerkleTree::from_leaves(["a", "b", "c"]);
+/// let commitment = tree.commitment().expect("not empty");
+/// let steps = tree.prove(1).expect("in range").steps;
+/// assert!(verify_inclusion(b"b", 1, &steps, &commitment));
+/// assert!(!verify_inclusion(b"b", 0, &steps, &commitment));
+/// ```
+pub fn verify_inclusion(
+    leaf_data: &[u8],
+    index: usize,
+    steps: &[ProofStep],
+    commitment: &TreeCommitment,
+) -> bool {
+    verify_inclusion_inner(TreeHasher::Sha256, leaf_data, index, steps, commitment)
 }
 
 /// Like [`verify_inclusion`], but hashes the leaf and path with `algorithm`.
 pub fn verify_inclusion_with(
     algorithm: HashAlgorithm,
     leaf_data: &[u8],
+    index: usize,
     steps: &[ProofStep],
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> Result<bool, HashNotImplemented> {
     let hasher = TreeHasher::new(algorithm)?;
     Ok(verify_inclusion_inner(
-        hasher,
-        leaf_data,
-        steps,
-        expected_root,
+        hasher, leaf_data, index, steps, commitment,
     ))
 }
 
 fn verify_inclusion_inner(
     hasher: TreeHasher,
     leaf_data: &[u8],
+    index: usize,
     steps: &[ProofStep],
-    expected_root: [u8; 32],
+    commitment: &TreeCommitment,
 ) -> bool {
     let proof = InclusionProof {
         leaf_hash: hasher.leaf(leaf_data),
         steps: steps.to_vec(),
     };
-    proof.verify_inner(hasher, expected_root)
+    IndexedInclusionProof { index, proof }.verify_inner(hasher, commitment)
 }
 
 #[cfg(test)]
@@ -768,13 +825,14 @@ mod tests {
     #[test]
     fn handmade_two_leaf_proof_verifies_and_rejects_tampering() {
         let (proof, root) = two_leaf_proof();
-        assert!(proof.verify(root));
-        assert!(verify_inclusion(b"a", &proof.steps, root));
-        assert!(!verify_inclusion(b"nope", &proof.steps, root));
+        let two = TreeCommitment::from_root(&root, 2);
+        assert!(proof.matches_root(root));
+        assert!(verify_inclusion(b"a", 0, &proof.steps, &two));
+        assert!(!verify_inclusion(b"nope", 0, &proof.steps, &two));
 
         let mut bad = proof.clone();
         bad.steps[0].sibling = hash_leaf(b"zzz");
-        assert!(!bad.verify(root));
+        assert!(!bad.matches_root(root));
 
         let spec = proof.steps_spec();
         assert_eq!(parse_proof_steps(&spec).unwrap(), proof.steps);
@@ -794,7 +852,7 @@ mod tests {
             leaf_hash: leaf,
             steps: Vec::new(),
         };
-        assert!(proof.verify(leaf));
+        assert!(proof.matches_root(leaf));
         assert!(parse_proof_steps("").unwrap().is_empty());
         assert!(parse_proof_steps("   ").unwrap().is_empty());
         assert!(proof.steps_spec().is_empty());
@@ -833,8 +891,7 @@ mod tests {
         assert!(proof.is_empty());
         assert_eq!(proof.len(), 0);
         assert!(proof.indices().is_empty());
-        assert!(proof.verify([0u8; 32]));
-        assert!(verify_multiproof(&proof, [0xff; 32]));
+        assert!(proof.matches_root([0u8; 32]));
         assert_eq!(proof.to_string(), "count=0, proofs=[]");
     }
 
@@ -843,6 +900,7 @@ mod tests {
         let left = hash_leaf(b"a");
         let right = hash_leaf(b"b");
         let root = hash_nodes(&left, &right);
+        let two = TreeCommitment::from_root(&root, 2);
         let proof = MultiProof {
             proofs: vec![
                 IndexedInclusionProof {
@@ -869,9 +927,8 @@ mod tests {
         };
         assert_eq!(proof.len(), 2);
         assert_eq!(proof.indices(), vec![0, 1]);
-        assert!(proof.verify(root));
-        assert!(verify_multiproof(&proof, root));
-        assert!(!proof.verify(hash_leaf(b"nope")));
+        assert!(proof.matches_root(root));
+        assert!(!proof.matches_root(hash_leaf(b"nope")));
         let shown = proof.to_string();
         assert!(shown.contains("count=2"));
         assert!(shown.contains("index=0"));
@@ -880,22 +937,22 @@ mod tests {
         assert!(verify_inclusion_many(
             [(0usize, b"a".as_ref()), (1, b"b".as_ref())],
             &proof,
-            root
+            &two
         ));
         assert!(!verify_inclusion_many(
             [(0usize, b"a".as_ref())],
             &proof,
-            root
+            &two
         ));
         assert!(!verify_inclusion_many(
             [(1usize, b"a".as_ref()), (1, b"b".as_ref())],
             &proof,
-            root
+            &two
         ));
         assert!(!verify_inclusion_many(
             [(0usize, b"nope".as_ref()), (1, b"b".as_ref())],
             &proof,
-            root
+            &two
         ));
     }
 
@@ -949,12 +1006,11 @@ mod tests {
             proof.to_string(),
             "leaf_count=0, leaves=0, siblings=0, indices=[]"
         );
-        assert!(proof.verify([0u8; 32]));
-        assert!(verify_compact(&proof, [0xff; 32]));
-        assert!(verify_inclusion_compact(
+        assert!(proof.matches_root([0u8; 32]));
+        assert!(!verify_inclusion_compact(
             core::iter::empty::<(usize, &[u8])>(),
             &proof,
-            [0u8; 32]
+            &TreeCommitment::from_root(&[0u8; 32], 0)
         ));
     }
 
@@ -963,37 +1019,37 @@ mod tests {
         let left = hash_leaf(b"a");
         let right = hash_leaf(b"b");
         let root = hash_nodes(&left, &right);
+        let two = TreeCommitment::from_root(&root, 2);
         let proof = CompactMultiProof {
             leaf_count: 2,
             indices: vec![0],
             leaves: vec![left],
             siblings: vec![right],
         };
-        assert!(proof.verify(root));
-        assert!(verify_compact(&proof, root));
+        assert!(proof.matches_root(root));
         assert!(verify_inclusion_compact(
             [(0usize, b"a".as_ref())],
             &proof,
-            root
+            &two
         ));
         assert!(!verify_inclusion_compact(
             [(0usize, b"b".as_ref())],
             &proof,
-            root
+            &two
         ));
-        assert!(!proof.verify(hash_leaf(b"nope")));
+        assert!(!proof.matches_root(hash_leaf(b"nope")));
 
         let mut bad = proof.clone();
         bad.siblings[0] = hash_leaf(b"zzz");
-        assert!(!bad.verify(root));
+        assert!(!bad.matches_root(root));
 
         let mut unsorted = proof.clone();
         unsorted.indices = vec![1, 0];
         unsorted.leaves = vec![right, left];
-        assert!(!unsorted.verify(root));
+        assert!(!unsorted.matches_root(root));
 
         let mut extra = proof;
         extra.siblings.push(hash_leaf(b"extra"));
-        assert!(!extra.verify(root));
+        assert!(!extra.matches_root(root));
     }
 }

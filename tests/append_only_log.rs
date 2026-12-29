@@ -21,10 +21,15 @@ fn successive_roots_match_fresh_prefix_trees() {
     }
     assert!(log.history_matches());
 
-    let root = log.root().unwrap();
+    let commitment = log.commitment().unwrap();
     for (i, event) in events.iter().enumerate() {
         let proof = log.prove(i).unwrap();
-        assert!(verify_inclusion(event.as_bytes(), &proof.steps, root));
+        assert!(verify_inclusion(
+            event.as_bytes(),
+            i,
+            &proof.steps,
+            &commitment
+        ));
     }
 }
 

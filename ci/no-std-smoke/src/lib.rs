@@ -16,9 +16,8 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use merkle_tree::{
-    chunk_bytes, from_hex, parse_proof_steps, to_hex32, verify_compact, verify_inclusion,
-    verify_inclusion_compact, verify_inclusion_many, DomainKind, MerkleLog, MerkleTree,
-    LEAF_PREFIX,
+    chunk_bytes, from_hex, parse_proof_steps, to_hex32, verify_inclusion, verify_inclusion_compact,
+    verify_inclusion_many, DomainKind, MerkleLog, MerkleTree, LEAF_PREFIX,
 };
 
 /// Fixed input shared by every check, so results are deterministic.
@@ -33,14 +32,16 @@ pub fn root_of_fixed_leaves() -> Option<[u8; 32]> {
 /// free function that re-hashes the raw leaf bytes.
 pub fn single_proofs_verify() -> bool {
     let tree = MerkleTree::from_leaves(LEAVES);
-    let Some(root) = tree.root() else {
+    let Some(commitment) = tree.commitment() else {
         return false;
     };
     LEAVES
         .iter()
         .enumerate()
-        .all(|(i, leaf)| match tree.prove(i) {
-            Some(proof) => proof.verify(root) && verify_inclusion(leaf, &proof.steps, root),
+        .all(|(i, leaf)| match tree.prove_indexed(i) {
+            Some(proof) => {
+                proof.verify(&commitment) && verify_inclusion(leaf, i, proof.steps(), &commitment)
+            }
             None => false,
         })
 }
@@ -49,35 +50,35 @@ pub fn single_proofs_verify() -> bool {
 /// stop verifying when checked against the wrong leaf.
 pub fn proof_text_roundtrip() -> bool {
     let tree = MerkleTree::from_leaves(LEAVES);
-    let (Some(root), Some(proof)) = (tree.root(), tree.prove(3)) else {
+    let (Some(commitment), Some(proof)) = (tree.commitment(), tree.prove(3)) else {
         return false;
     };
     let Ok(steps) = parse_proof_steps(&proof.steps_spec()) else {
         return false;
     };
-    verify_inclusion(LEAVES[3], &steps, root) && !verify_inclusion(b"not-a-leaf", &steps, root)
+    verify_inclusion(LEAVES[3], 3, &steps, &commitment)
+        && !verify_inclusion(b"not-a-leaf", 3, &steps, &commitment)
 }
 
 /// Multiproof over a subset of indices, checked against the original bytes.
 pub fn multiproof_verifies() -> bool {
     let tree = MerkleTree::from_leaves(LEAVES);
-    let (Some(root), Some(multi)) = (tree.root(), tree.prove_many([0, 2, 4])) else {
+    let (Some(commitment), Some(multi)) = (tree.commitment(), tree.prove_many([0, 2, 4])) else {
         return false;
     };
     let picked = [(0, LEAVES[0]), (2, LEAVES[2]), (4, LEAVES[4])];
-    multi.verify(root) && verify_inclusion_many(picked, &multi, root)
+    multi.verify(&commitment) && verify_inclusion_many(picked, &multi, &commitment)
 }
 
 /// Compact multiproof over the same subset: fewer hashes, same root check.
 pub fn compact_multiproof_verifies() -> bool {
     let tree = MerkleTree::from_leaves(LEAVES);
-    let (Some(root), Some(compact)) = (tree.root(), tree.prove_compact([0, 2, 4])) else {
+    let (Some(commitment), Some(compact)) = (tree.commitment(), tree.prove_compact([0, 2, 4]))
+    else {
         return false;
     };
     let picked = [(0, LEAVES[0]), (2, LEAVES[2]), (4, LEAVES[4])];
-    compact.verify(root)
-        && verify_compact(&compact, root)
-        && verify_inclusion_compact(picked, &compact, root)
+    compact.verify(&commitment) && verify_inclusion_compact(picked, &compact, &commitment)
 }
 
 /// Grow a log one entry at a time; the final root must match a tree built in

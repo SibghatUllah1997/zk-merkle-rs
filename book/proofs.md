@@ -10,21 +10,26 @@ left or the right so the verifier can rebuild the same parents.
 use merkle_tree::{verify_inclusion, MerkleTree};
 
 let tree = MerkleTree::from_leaves(["a", "b", "c", "d"]);
-let root = tree.root().expect("root");
-let proof = tree.prove(2).expect("index 2 is c");
+let commitment = tree.commitment().expect("not empty");
+let proof = tree.prove_indexed(2).expect("index 2 is c");
 
-assert!(proof.verify(root));
-assert!(verify_inclusion(b"c", &proof.steps, root));
-assert!(!verify_inclusion(b"nope", &proof.steps, root));
+assert!(proof.verify(&commitment));
+assert!(verify_inclusion(b"c", 2, proof.steps(), &commitment));
+assert!(!verify_inclusion(b"nope", 2, proof.steps(), &commitment));
 ```
 
-`prove` returns `None` when the index is out of range or the tree is empty.
-`prove_indexed` wraps the same path with the original index as metadata.
+`prove_indexed` returns `None` when the index is out of range or the tree is
+empty. `prove` returns the same path without the index. Such a path has no
+`verify`, only `matches_root(root)`, because without an index and a leaf count
+there is nothing more to check. [Security notes](security.md) shows what that
+lets through.
+
 A single-leaf tree produces a proof with an empty step list: the leaf hash
 *is* the root.
 
 Steps can be printed and parsed as `L:<64 hex>` / `R:<64 hex>` tokens,
 comma-separated. That is the form the `merkle` CLI `verify` command accepts.
+A commitment prints as `<leaf count>:<64 hex>` and parses back.
 
 ## Multiproofs
 
@@ -33,28 +38,29 @@ siblings are repeated. Verify with `MultiProof::verify` or
 `verify_inclusion_many` when you also want to check the original leaf bytes
 against each entry, in the same order.
 
-An empty bundle is vacuously true for any root. That matches "no claims were
-made", not "the tree is empty".
+An empty bundle claims nothing, so it never verifies. `matches_root` still
+returns `true` for it, since no path in it leads anywhere else.
 
 ## Compact multiproofs
 
 `prove_compact` and `prove_compact_all` store each shared sibling once.
-Indices are sorted and de-duplicated. The proof also records `leaf_count` so
-the verifier can apply the same duplicate-last padding the tree used.
+Indices are sorted and de-duplicated. The proof also records `leaf_count` for
+the duplicate-last padding, and `verify` rejects it unless the commitment has
+the same count.
 
 ```rust,ignore
 use merkle_tree::{verify_inclusion_compact, MerkleTree};
 
 let tree = MerkleTree::from_leaves(["a", "b", "c", "d"]);
-let root = tree.root().expect("root");
+let commitment = tree.commitment().expect("not empty");
 let compact = tree.prove_compact([0, 1]).expect("in range");
 
 assert_eq!(compact.sibling_count(), 1);
-assert!(compact.verify(root));
+assert!(compact.verify(&commitment));
 assert!(verify_inclusion_compact(
     [(0usize, b"a".as_ref()), (1, b"b".as_ref())],
     &compact,
-    root
+    &commitment
 ));
 ```
 

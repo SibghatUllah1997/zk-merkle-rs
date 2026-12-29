@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- **Breaking:** `verify` now takes a `TreeCommitment`, the root together with its leaf count, from `MerkleTree::commitment()`. It checks index, path length and sides for single, naive and compact proofs. Before, only `verify_committed` on a single proof did, and everything else accepted a proof for the repeated last leaf of an odd tree. `verify_inclusion` takes the leaf index too.
+- **Breaking:** the check against a bare root is called `matches_root`. `verify_committed`, `committed_root` on the plain tree, `verify_multiproof` and `verify_compact` are gone. An empty multiproof no longer verifies.
+- A compact proof that claims `usize::MAX` leaves is rejected. It used to panic in debug builds, and in release the width wrapped to zero and the walk stopped after one layer.
+- `TreeCommitment` prints as `<leaf count>:<hex>` and parses back. `merkle prove` prints it, and `merkle verify --commitment <n:hex> --index <i>` checks it. `--root` still works and says that it only checked the path.
 - `MerkleRoot` implements `FromStr`, so a printed root reads back with `str::parse`. `TryFrom<&str>` stays and gives the same result. This also clears the `try_from_instead_of_from_str` lint that failed CI on Rust 1.101.
 - The `wasm` module documents itself in one place, so its `Verdict` link builds without warnings on both Rust 1.100 and 1.101.
 

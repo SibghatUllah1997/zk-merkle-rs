@@ -79,13 +79,13 @@ proptest! {
     #[test]
     fn every_generated_proof_verifies(leaves in nonempty_leaves()) {
         let tree = MerkleTree::from_leaves(leaves.iter());
-        let root = tree.root().expect("non-empty");
+        let commitment = tree.commitment().expect("not empty");
         for (i, leaf) in leaves.iter().enumerate() {
             let proof = tree.prove(i).expect("in range");
             prop_assert_eq!(proof.leaf_hash, hash_leaf(leaf));
             prop_assert_eq!(proof.steps.len(), tree.layer_count() - 1);
-            prop_assert!(proof.verify(root));
-            prop_assert!(verify_inclusion(leaf, &proof.steps, root));
+            prop_assert!(proof.matches_root(tree.root().expect("root")));
+            prop_assert!(verify_inclusion(leaf, i, &proof.steps, &commitment));
 
             let spec = proof.steps_spec();
             let parsed = parse_proof_steps(&spec).expect("roundtrip");
@@ -93,7 +93,7 @@ proptest! {
 
             let indexed = tree.prove_indexed(i).expect("indexed");
             prop_assert_eq!(indexed.index, i);
-            prop_assert!(indexed.verify(root));
+            prop_assert!(indexed.verify(&commitment));
             prop_assert_eq!(indexed.leaf_hex(), proof.leaf_hex());
             prop_assert_eq!(indexed.steps(), proof.steps.as_slice());
         }
@@ -106,12 +106,12 @@ proptest! {
         flip in any::<u8>()
     ) {
         let tree = MerkleTree::from_leaves(leaves.iter());
-        let root = tree.root().expect("non-empty");
+        let commitment = tree.commitment().expect("not empty");
         let index = (flip as usize) % leaves.len();
         let proof = tree.prove(index).expect("in range");
 
         if other != leaves[index] {
-            prop_assert!(!verify_inclusion(&other, &proof.steps, root));
+            prop_assert!(!verify_inclusion(&other, index, &proof.steps, &commitment));
         }
 
         let mut tampered = proof.clone();
@@ -121,7 +121,7 @@ proptest! {
             let byte = usize::from(flip) % 32;
             tampered.steps[0].sibling[byte] ^= flip | 1;
         }
-        prop_assert!(!tampered.verify(root));
+        prop_assert!(!tampered.matches_root(tree.root().expect("root")));
     }
 
     #[test]
@@ -138,18 +138,18 @@ proptest! {
         picks in prop::collection::vec(any::<u8>(), 1..=8)
     ) {
         let tree = MerkleTree::from_leaves(leaves.iter());
-        let root = tree.root().expect("non-empty");
+        let commitment = tree.commitment().expect("not empty");
         let n = leaves.len();
         let indices: Vec<usize> = picks.iter().map(|b| (*b as usize) % n).collect();
         let multi = tree.prove_many(indices.iter().copied()).expect("in range");
         prop_assert_eq!(multi.indices(), indices.clone());
-        prop_assert!(multi.verify(root));
+        prop_assert!(multi.verify(&commitment));
 
         let pairs: Vec<(usize, &[u8])> = indices
             .iter()
             .map(|&i| (i, leaves[i].as_slice()))
             .collect();
-        prop_assert!(verify_inclusion_many(pairs, &multi, root));
+        prop_assert!(verify_inclusion_many(pairs, &multi, &commitment));
 
         for (slot, &i) in indices.iter().enumerate() {
             prop_assert_eq!(&multi.proofs[slot].proof, &tree.prove(i).unwrap());
@@ -157,7 +157,7 @@ proptest! {
 
         let all = tree.prove_all();
         prop_assert_eq!(all.len(), n);
-        prop_assert!(all.verify(root));
+        prop_assert!(all.verify(&commitment));
     }
 
     #[test]
@@ -166,7 +166,7 @@ proptest! {
         picks in prop::collection::vec(any::<u8>(), 1..=8)
     ) {
         let tree = MerkleTree::from_leaves(leaves.iter());
-        let root = tree.root().expect("non-empty");
+        let commitment = tree.commitment().expect("not empty");
         let n = leaves.len();
         let indices: Vec<usize> = picks.iter().map(|b| (*b as usize) % n).collect();
         let compact = tree.prove_compact(indices.iter().copied()).expect("in range");
@@ -176,17 +176,17 @@ proptest! {
         unique.dedup();
         prop_assert_eq!(compact.indices(), unique.as_slice());
         prop_assert_eq!(compact.leaf_count, n);
-        prop_assert!(compact.verify(root));
+        prop_assert!(compact.verify(&commitment));
 
         let pairs: Vec<(usize, &[u8])> = unique
             .iter()
             .map(|&i| (i, leaves[i].as_slice()))
             .collect();
-        prop_assert!(verify_inclusion_compact(pairs, &compact, root));
+        prop_assert!(verify_inclusion_compact(pairs, &compact, &commitment));
 
         let all = tree.prove_compact_all();
         prop_assert!(all.siblings.is_empty());
-        prop_assert!(all.verify(root));
+        prop_assert!(all.verify(&commitment));
 
         let naive_steps: usize = tree
             .prove_many(unique.iter().copied())
@@ -227,7 +227,7 @@ proptest! {
             expected_len = (expected_len + 1) / 2;
         }
         prop_assert_eq!(covered, tree.hash_count());
-        let root = tree.root().expect("root");
+        let root = tree.root().expect("non-empty");
         let root_layer = tree.layer_hashes(tree.layer_count() - 1).expect("root layer");
         prop_assert_eq!(root_layer, core::slice::from_ref(&root));
 

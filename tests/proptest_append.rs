@@ -51,9 +51,9 @@ proptest! {
         for item in &suffix {
             tree.append(item);
         }
-        if let Some(root) = tree.root() {
+        if let Some(commitment) = tree.commitment() {
             for i in 0..tree.leaf_count() {
-                prop_assert!(tree.prove(i).expect("proof").verify(root));
+                prop_assert!(tree.prove_indexed(i).expect("proof").verify(&commitment));
             }
         }
     }

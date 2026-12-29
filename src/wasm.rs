@@ -34,7 +34,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 #[cfg(feature = "zk-range")]
 use crate::hashing::from_hex;
 use crate::hashing::{to_hex32, try_from_hex32};
-use crate::proof::{parse_proof_steps, verify_inclusion};
+use crate::proof::{parse_proof_steps, InclusionProof};
 use crate::sum::{parse_sum_absent_text, parse_sum_proof_text, SumNode};
 
 /// Result of a browser-side verification.
@@ -189,7 +189,7 @@ pub fn verify_inclusion_proof(leaf: &str, steps: &str, root_hex: &str) -> Verdic
         Ok(steps) => steps,
         Err(err) => return Verdict::fail(format!("steps: {err}")),
     };
-    if verify_inclusion(leaf.as_bytes(), &steps, root) {
+    if InclusionProof::from_leaf(leaf.as_bytes(), steps).matches_root(root) {
         Verdict::pass()
     } else {
         Verdict::fail("proof does not match the root")

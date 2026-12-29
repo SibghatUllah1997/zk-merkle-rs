@@ -32,11 +32,11 @@ use merkle_tree::{verify_inclusion, MerkleTree};
 
 let leaves = [b"a".as_ref(), b"b", b"c", b"d"];
 let tree = MerkleTree::from_leaves(leaves);
-let root = tree.root().expect("root");
+let commitment = tree.commitment().expect("not empty");
 
-let proof = tree.prove(2).expect("proof");
-assert!(proof.verify(root));
-assert!(verify_inclusion(b"c", &proof.steps, root));
+let proof = tree.prove_indexed(2).expect("proof");
+assert!(proof.verify(&commitment));
+assert!(verify_inclusion(b"c", 2, proof.steps(), &commitment));
 ```
 
 `cargo doc --open` still has the API reference. This book is for the *why*:

@@ -99,9 +99,9 @@ pub fn chunk_count(len: usize, chunk_size: usize) -> Result<usize, ChunkSizeErro
 /// let data = b"abcdefghijkl";
 /// let chunks = chunk_bytes(data, 4).expect("size");
 /// let tree = MerkleTree::from_leaves(chunks.iter().copied());
-/// let root = tree.root().expect("root");
+/// let commitment = tree.commitment().expect("not empty");
 /// let proof = tree.prove(1).expect("proof");
-/// assert!(verify_inclusion(b"efgh", &proof.steps, root));
+/// assert!(verify_inclusion(b"efgh", 1, &proof.steps, &commitment));
 /// ```
 pub fn chunk_bytes(data: &[u8], chunk_size: usize) -> Result<Vec<&[u8]>, ChunkSizeError> {
     Ok(Chunks::new(data, chunk_size)?.collect())

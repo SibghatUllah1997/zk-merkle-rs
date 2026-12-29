@@ -12,7 +12,7 @@ one you have and which ones you do not.
   Odd layers duplicate the last hash for that parent only
   ([Padding](padding.md)).
 - **Root.** One 32-byte digest, or a count-bound commitment
-  (`committed_root`).
+  (`commitment`).
 - **Proofs.** A path of siblings from one leaf to the root, a naive bundle
   of those paths, or a compact bundle that stores shared siblings once.
 - **Growth.** `append` / `extend` rebuild the upper layers from the leaf

@@ -26,11 +26,11 @@ proptest! {
         let cache = tree.proof_index_cache();
         prop_assert_eq!(cache.len(), tree.hash_count());
         prop_assert_eq!(cache.prove_all(), tree.prove_all());
-        if let Some(root) = tree.root() {
+        if let Some(commitment) = tree.commitment() {
             for (i, leaf) in leaves.iter().enumerate() {
                 let proof = cache.prove(i).expect("in range");
                 prop_assert_eq!(Some(proof.clone()), tree.prove(i));
-                prop_assert!(verify_inclusion(leaf, &proof.steps, root));
+                prop_assert!(verify_inclusion(leaf, i, &proof.steps, &commitment));
                 let positions = cache.sibling_positions(i).expect("in range");
                 prop_assert_eq!(positions.len(), proof.steps.len());
             }

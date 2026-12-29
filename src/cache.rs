@@ -36,11 +36,11 @@ use crate::tree::MerkleTree;
 ///
 /// let tree = MerkleTree::from_leaves(["a", "b", "c", "d", "e"]);
 /// let cache = tree.proof_index_cache();
-/// let root = tree.root().expect("root");
+/// let commitment = tree.commitment().expect("not empty");
 /// for i in 0..tree.leaf_count() {
-///     let proof = cache.prove(i).expect("in range");
-///     assert_eq!(Some(&proof), tree.prove(i).as_ref());
-///     assert!(proof.verify(root));
+///     let proof = cache.prove_indexed(i).expect("in range");
+///     assert_eq!(Some(&proof), tree.prove_indexed(i).as_ref());
+///     assert!(proof.verify(&commitment));
 /// }
 /// ```
 #[derive(Debug, Clone)]

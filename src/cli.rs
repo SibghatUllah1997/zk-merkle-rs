@@ -4,8 +4,21 @@
 //! crate's compact `L:<hex>,R:<hex>` form (see [`crate::parse_proof_steps`]).
 
 use crate::{
-    parse_proof_steps, verify_inclusion, HexError, MerkleTree, ParseStepsError, ProofStep,
+    parse_proof_steps, verify_inclusion, HexError, InclusionProof, MerkleTree,
+    ParseCommitmentError, ParseStepsError, ProofStep, TreeCommitment,
 };
+
+/// What `merkle verify` checks a path against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyAgainst {
+    /// The leaf must sit at `index` of the committed tree.
+    Commitment {
+        commitment: TreeCommitment,
+        index: usize,
+    },
+    /// The path must lead to this bare root; index and leaf count stay open.
+    Root([u8; 32]),
+}
 
 /// Parsed invocation of the demo CLI.
 ///
@@ -23,8 +36,8 @@ pub enum Command {
     },
     Verify {
         leaf: Vec<u8>,
-        root: [u8; 32],
         steps: Vec<ProofStep>,
+        against: VerifyAgainst,
     },
     /// Build a Merkle sum tree from a CSV file of `account_id,amount` rows.
     SumBuild {
@@ -163,6 +176,7 @@ pub enum CliError {
         leaf_count: usize,
     },
     Hex(HexError),
+    Commitment(ParseCommitmentError),
     Steps(ParseStepsError),
     VerificationFailed,
     Io(String),
@@ -208,6 +222,7 @@ impl std::fmt::Display for CliError {
                 write!(f, "index {index} is out of range for {leaf_count} leaves")
             }
             CliError::Hex(err) => write!(f, "{err}"),
+            CliError::Commitment(err) => write!(f, "{err}"),
             CliError::Steps(err) => write!(f, "{err}"),
             CliError::VerificationFailed => write!(f, "verification failed"),
             CliError::Io(msg) => write!(f, "{msg}"),
@@ -242,6 +257,7 @@ impl std::error::Error for CliError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             CliError::Hex(err) => Some(err),
+            CliError::Commitment(err) => Some(err),
             CliError::Steps(err) => Some(err),
             #[cfg(feature = "merkle_sum")]
             CliError::SumCsv(err) => Some(err),
@@ -289,6 +305,7 @@ pub fn usage() -> &'static str {
         "USAGE:\n",
         "    merkle build <leaf>...\n",
         "    merkle prove [--index] <index> <leaf>...\n",
+        "    merkle verify --leaf <data> --commitment <n:hex> --index <index> [--steps <L|R:hex,...>]\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
         "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--max-increase <amount>] [--max-decrease <amount>] [--max-increased <n>] [--max-decreased <n>] [--max-changed <n>] [--max-turnover <amount>] [--max-churn <amount>] [--max-volume <amount>] [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
@@ -307,6 +324,8 @@ pub fn usage() -> &'static str {
         "    merkle solvency <csv-file> --root <hex> --sum <total> [--reserves <amount>]\n",
         "    merkle help\n\n",
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
+        "prove prints a commitment (leaf count and digest); verify checks the leaf and its index against it.\n",
+        "verify --root only checks that the path leads to a bare root, so it cannot tell which leaf that is.\n",
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
         "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
         "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added, --max-net-increase, --max-account-change, --max-inflow, --max-outflow, --max-added-amount, --max-removed-amount, --max-added-account, --max-removed-account, --max-increase, --max-decrease, --max-increased, --max-decreased, --max-changed, --max-turnover, --max-churn or --max-volume is passed.\n",
@@ -435,6 +454,8 @@ where
     let mut leaf = None;
     let mut root = None;
     let mut steps = None;
+    let mut commitment = None;
+    let mut index = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -459,6 +480,24 @@ where
             root = Some(parse_root(value)?);
             continue;
         }
+        if arg == "--commitment" {
+            let value = args.next().ok_or(CliError::MissingValue("--commitment"))?;
+            commitment = Some(parse_commitment(value.as_ref())?);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--commitment=") {
+            commitment = Some(parse_commitment(value)?);
+            continue;
+        }
+        if arg == "--index" {
+            let value = args.next().ok_or(CliError::MissingValue("--index"))?;
+            index = Some(parse_index(value.as_ref())?);
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--index=") {
+            index = Some(parse_index(value)?);
+            continue;
+        }
         if arg == "--steps" {
             let value = args.next().ok_or(CliError::MissingValue("--steps"))?;
             steps = Some(parse_steps(value.as_ref())?);
@@ -472,15 +511,32 @@ where
             return Err(CliError::UnknownFlag(String::from(arg)));
         }
         return Err(CliError::Usage(format!(
-            "unexpected argument {arg:?}; verify takes --leaf, --root, and optional --steps"
+            "unexpected argument {arg:?}; verify takes --leaf, --commitment with --index (or --root), and --steps"
         )));
     }
     let leaf = leaf.ok_or(CliError::MissingValue("--leaf"))?;
-    let root = root.ok_or(CliError::MissingValue("--root"))?;
+    let against = match (commitment, root) {
+        (Some(commitment), None) => VerifyAgainst::Commitment {
+            commitment,
+            index: index.ok_or(CliError::MissingValue("--index"))?,
+        },
+        (None, Some(root)) if index.is_none() => VerifyAgainst::Root(root),
+        (None, Some(_)) => {
+            return Err(CliError::Usage(String::from(
+                "a bare --root cannot confirm --index; pass --commitment instead",
+            )))
+        }
+        (Some(_), Some(_)) => {
+            return Err(CliError::Usage(String::from(
+                "pass either --commitment or --root, not both",
+            )))
+        }
+        (None, None) => return Err(CliError::MissingValue("--commitment")),
+    };
     Ok(Command::Verify {
         leaf,
-        root,
         steps: steps.unwrap_or_default(),
+        against,
     })
 }
 
@@ -1237,6 +1293,10 @@ fn parse_root(raw: &str) -> Result<[u8; 32], CliError> {
     crate::try_from_hex32(raw).map_err(CliError::Hex)
 }
 
+fn parse_commitment(raw: &str) -> Result<TreeCommitment, CliError> {
+    raw.parse().map_err(CliError::Commitment)
+}
+
 fn parse_steps(raw: &str) -> Result<Vec<ProofStep>, CliError> {
     parse_proof_steps(raw).map_err(CliError::Steps)
 }
@@ -1248,7 +1308,11 @@ pub fn run(command: Command) -> Result<String, CliError> {
         Command::Help => Ok(format!("{}\n", usage())),
         Command::Build { leaves } => run_build(&leaves),
         Command::Prove { index, leaves } => run_prove(index, &leaves),
-        Command::Verify { leaf, root, steps } => run_verify(&leaf, root, &steps),
+        Command::Verify {
+            leaf,
+            steps,
+            against,
+        } => run_verify(&leaf, steps, &against),
         Command::SumBuild { path } => run_sum_build(&path),
         Command::SumDiff {
             before,
@@ -1390,16 +1454,30 @@ fn run_prove(index: usize, leaves: &[Vec<u8>]) -> Result<String, CliError> {
         leaf_count: tree.leaf_count(),
     })?;
     let root = tree.root_hex().expect("non-empty tree has a root");
+    let commitment = tree.commitment().expect("non-empty tree has a root");
     Ok(format!(
-        "root={root}\nindex={index}\nleaf_hash={}\nsteps={}\n",
+        "root={root}\ncommitment={commitment}\nindex={index}\nleaf_hash={}\nsteps={}\n",
         proof.leaf_hex(),
         proof.steps_spec()
     ))
 }
 
-fn run_verify(leaf: &[u8], root: [u8; 32], steps: &[ProofStep]) -> Result<String, CliError> {
-    if verify_inclusion(leaf, steps, root) {
-        Ok(String::from("ok\n"))
+fn run_verify(
+    leaf: &[u8],
+    steps: Vec<ProofStep>,
+    against: &VerifyAgainst,
+) -> Result<String, CliError> {
+    let (valid, message) = match against {
+        VerifyAgainst::Commitment { commitment, index } => {
+            (verify_inclusion(leaf, *index, &steps, commitment), "ok\n")
+        }
+        VerifyAgainst::Root(root) => (
+            InclusionProof::from_leaf(leaf, steps).matches_root(*root),
+            "ok (path only, index and leaf count not checked)\n",
+        ),
+    };
+    if valid {
+        Ok(String::from(message))
     } else {
         Err(CliError::VerificationFailed)
     }
@@ -2071,25 +2149,64 @@ mod tests {
     fn parse_verify_flags() {
         let root = [0xab; 32];
         let root_hex = to_hex32(&root);
-        let cmd = parse_args(args(&["verify", "--leaf", "c", "--root", &root_hex])).unwrap();
-        match cmd {
+        assert_eq!(
+            parse_args(args(&["verify", "--leaf", "c", "--root", &root_hex])).unwrap(),
             Command::Verify {
-                leaf,
-                root: parsed_root,
-                steps,
-            } => {
-                assert_eq!(leaf, b"c");
-                assert_eq!(parsed_root, root);
-                assert!(steps.is_empty());
+                leaf: b"c".to_vec(),
+                steps: Vec::new(),
+                against: VerifyAgainst::Root(root),
             }
-            other => panic!("unexpected {other:?}"),
+        );
+
+        let commitment = TreeCommitment::from_root(&root, 3);
+        let text = commitment.to_string();
+        let strict = Command::Verify {
+            leaf: b"c".to_vec(),
+            steps: Vec::new(),
+            against: VerifyAgainst::Commitment {
+                commitment,
+                index: 2,
+            },
+        };
+        let long = [
+            "verify",
+            "--leaf",
+            "c",
+            "--commitment",
+            &text,
+            "--index",
+            "2",
+        ];
+        assert_eq!(parse_args(args(&long)).unwrap(), strict);
+        let joined = format!("--commitment={text}");
+        let short = ["verify", "--leaf=c", &joined, "--index=2"];
+        assert_eq!(parse_args(args(&short)).unwrap(), strict);
+
+        let missing = |list: &[&str]| parse_args(args(list)).unwrap_err();
+        assert_eq!(
+            missing(&["verify", "--leaf", "c"]),
+            CliError::MissingValue("--commitment")
+        );
+        assert_eq!(
+            missing(&["verify", "--leaf", "c", "--commitment", &text]),
+            CliError::MissingValue("--index")
+        );
+        assert!(matches!(
+            missing(&["verify", "--leaf", "c", "--root", "zz"]),
+            CliError::Hex(_)
+        ));
+        assert!(matches!(
+            missing(&["verify", "--leaf", "c", "--commitment", &root_hex]),
+            CliError::Commitment(ParseCommitmentError::MissingColon)
+        ));
+        for mixed in [
+            ["--root", &root_hex, "--index", "2"],
+            ["--root", &root_hex, "--commitment", &text],
+        ] {
+            let mut list = vec!["verify", "--leaf", "c"];
+            list.extend(mixed);
+            assert_eq!(missing(&list).exit_code(), 2);
         }
-
-        let err = parse_args(args(&["verify", "--leaf", "c"])).unwrap_err();
-        assert!(matches!(err, CliError::MissingValue("--root")));
-
-        let err = parse_args(args(&["verify", "--leaf", "c", "--root", "zz"])).unwrap_err();
-        assert!(matches!(err, CliError::Hex(_)));
     }
 
     #[test]
@@ -2104,38 +2221,45 @@ mod tests {
 
     #[test]
     fn run_prove_then_verify_roundtrip() {
-        let prove = run_from_args(args(&["prove", "2", "a", "b", "c", "d"])).unwrap();
-        let mut root = None;
-        let mut steps = None;
-        for line in prove.lines() {
-            if let Some(value) = line.strip_prefix("root=") {
-                root = Some(value.to_string());
-            }
-            if let Some(value) = line.strip_prefix("steps=") {
-                steps = Some(value.to_string());
-            }
-            if let Some(value) = line.strip_prefix("leaf_hash=") {
-                assert_eq!(value, to_hex32(&hash_leaf(b"c")));
-            }
-            if let Some(value) = line.strip_prefix("index=") {
-                assert_eq!(value, "2");
-            }
+        let prove = run_from_args(args(&["prove", "2", "a", "b", "c"])).unwrap();
+        let field = |name: &str| {
+            prove
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+                .unwrap_or_else(|| panic!("no {name} line"))
+        };
+        let (root, steps) = (field("root"), field("steps"));
+        let commitment = field("commitment");
+        assert_eq!(field("leaf_hash"), to_hex32(&hash_leaf(b"c")));
+        assert!(commitment.starts_with("3:"));
+
+        let verify = |leaf: &str, index: &str| {
+            run_from_args(args(&[
+                "verify",
+                "--leaf",
+                leaf,
+                "--commitment",
+                commitment,
+                "--index",
+                index,
+                "--steps",
+                steps,
+            ]))
+        };
+        assert_eq!(verify("c", field("index")).unwrap(), "ok\n");
+        // The repeated last leaf, another index, another leaf.
+        for (leaf, index) in [("c", "3"), ("c", "0"), ("nope", "2")] {
+            let err = verify(leaf, index).unwrap_err();
+            assert_eq!(err, CliError::VerificationFailed);
+            assert_eq!(err.exit_code(), 1);
+            assert_eq!(err.to_string(), "verification failed");
         }
-        let root = root.expect("root line");
-        let steps = steps.expect("steps line");
-        let out = run_from_args(args(&[
-            "verify", "--leaf", "c", "--root", &root, "--steps", &steps,
+
+        let path_only = run_from_args(args(&[
+            "verify", "--leaf", "c", "--root", root, "--steps", steps,
         ]))
         .unwrap();
-        assert_eq!(out, "ok\n");
-
-        let bad = run_from_args(args(&[
-            "verify", "--leaf", "nope", "--root", &root, "--steps", &steps,
-        ]))
-        .unwrap_err();
-        assert_eq!(bad, CliError::VerificationFailed);
-        assert_eq!(bad.exit_code(), 1);
-        assert_eq!(bad.to_string(), "verification failed");
+        assert!(path_only.starts_with("ok (path only"));
     }
 
     #[test]
@@ -2159,7 +2283,7 @@ mod tests {
             &format!("--root={}", root.trim()),
         ]))
         .unwrap();
-        assert_eq!(out, "ok\n");
+        assert!(out.starts_with("ok"));
     }
 
     #[test]

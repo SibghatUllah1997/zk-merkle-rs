@@ -33,9 +33,9 @@ A single-leaf tree is not padded. Its root **is** the leaf hash, and
   `leaf_count`.
 
 The cost is an ambiguity: `[a, b, c]` and `[a, b, c, c]` share a plain
-root. A proof for the "ghost" leaf at index 3 verifies against the
-three-leaf root. If the protocol cares about the exact leaf set, publish
-`committed_root()` instead of the plain digest:
+root. A path for the "ghost" leaf at index 3 leads to the three-leaf root.
+That is why proofs verify against `commitment()`, the root together with the
+leaf count, and not against the plain digest:
 
 ```rust,ignore
 use merkle_tree::MerkleTree;
@@ -43,11 +43,12 @@ use merkle_tree::MerkleTree;
 let three = MerkleTree::from_leaves(["a", "b", "c"]);
 let four = MerkleTree::from_leaves(["a", "b", "c", "c"]);
 assert_eq!(three.root(), four.root());
-assert_ne!(three.committed_root(), four.committed_root());
+assert_ne!(three.commitment(), four.commitment());
 ```
 
-`commit_root(root, n)` is `SHA-256(0x02 || n as u64 big-endian || root)`.
-See [Security notes](security.md) for `verify_committed`.
+Its digest is `commit_root(root, n)`, which is
+`SHA-256(0x02 || n as u64 big-endian || root)`. See
+[Security notes](security.md) for what `verify` checks with it.
 
 ## Alternatives this crate does not use
 

@@ -18,8 +18,9 @@
 use alloc::{string::String, vec::Vec};
 
 use crate::cache::ProofIndexCache;
+use crate::commitment::TreeCommitment;
 use crate::error::{try_array32, HashNotImplemented, HexError, LengthError};
-use crate::hashing::{commit_root, to_hex32, try_from_hex32, HashAlgorithm, TreeHasher};
+use crate::hashing::{to_hex32, try_from_hex32, HashAlgorithm, TreeHasher};
 use crate::proof::{
     classify_compact_sibling, unique_sorted_indices, CompactMultiProof, CompactSibling,
     InclusionProof, IndexedInclusionProof, MultiProof, ProofStep, SiblingSide,
@@ -129,10 +130,11 @@ pub struct MerkleTree {
 
 /// Number of parent hashes produced from a layer of `len` nodes using
 /// duplicate-last padding. A layer of 0 or 1 has no parents.
-const fn parent_len(len: usize) -> usize {
+pub(crate) const fn parent_len(len: usize) -> usize {
     match len {
         0 | 1 => 0,
-        n => (n + 1) / 2,
+        // not (n + 1) / 2: a proof may claim usize::MAX leaves
+        n => n / 2 + n % 2,
     }
 }
 
@@ -479,14 +481,14 @@ impl MerkleTree {
         self.root().map(MerkleRoot)
     }
 
-    /// Root bound to this tree's leaf count via [`commit_root`]. Returns
-    /// None for an empty tree.
+    /// Root bound to this tree's leaf count: the value to publish, and what
+    /// the `verify` methods check against. Returns None for an empty tree.
     ///
-    /// Publish this instead of [`Self::root`] when verifiers should not
-    /// accept a tree that differs only by a duplicated last leaf.
-    pub fn committed_root(&self) -> Option<[u8; 32]> {
+    /// The bare [`Self::root`] cannot tell this tree from one with its last
+    /// leaf repeated.
+    pub fn commitment(&self) -> Option<TreeCommitment> {
         self.root()
-            .map(|root| commit_root(&root, self.leaf_count() as u64))
+            .map(|root| TreeCommitment::from_root(&root, self.leaf_count() as u64))
     }
 
     /// Root hash formatted as lowercase hex. Returns None for an empty tree.
@@ -608,10 +610,10 @@ impl MerkleTree {
     /// use merkle_tree::MerkleTree;
     ///
     /// let tree = MerkleTree::from_leaves(["a", "b", "c", "d"]);
-    /// let root = tree.root().expect("root");
+    /// let commitment = tree.commitment().expect("not empty");
     /// let multi = tree.prove_many([0, 3]).expect("in range");
     /// assert_eq!(multi.indices(), vec![0, 3]);
-    /// assert!(multi.verify(root));
+    /// assert!(multi.verify(&commitment));
     /// ```
     pub fn prove_many<I>(&self, indices: I) -> Option<MultiProof>
     where
@@ -645,7 +647,7 @@ impl MerkleTree {
     /// let compact = tree.prove_compact([0, 1]).expect("in range");
     /// assert_eq!(compact.indices(), &[0, 1]);
     /// assert_eq!(compact.sibling_count(), 1);
-    /// assert!(compact.verify(tree.root().expect("root")));
+    /// assert!(compact.verify(&tree.commitment().expect("not empty")));
     /// ```
     pub fn prove_compact<I>(&self, indices: I) -> Option<CompactMultiProof>
     where
@@ -691,7 +693,7 @@ impl MerkleTree {
                 i += 1;
             }
             known = parents;
-            layer_len = (layer_len + 1) / 2;
+            layer_len = parent_len(layer_len);
         }
 
         Some(CompactMultiProof {
@@ -804,7 +806,7 @@ mod tests {
         tree.append_hashed(hash_leaf(b"e"));
         let root = tree.root().expect("root");
         for i in 0..tree.leaf_count() {
-            assert!(tree.prove(i).expect("proof").verify(root));
+            assert!(tree.prove(i).expect("proof").matches_root(root));
         }
         assert_eq!(tree.leaf_count(), 5);
     }
@@ -864,7 +866,7 @@ mod tests {
         assert_eq!(tree.root(), Some(leaf));
         let proof = tree.prove(0).expect("proof");
         assert!(proof.steps.is_empty());
-        assert!(proof.verify(leaf));
+        assert!(proof.matches_root(leaf));
         assert!(tree.prove(1).is_none());
     }
 
@@ -875,7 +877,7 @@ mod tests {
         let root = tree.root().expect("root");
         for i in 0..tree.leaf_count() {
             let proof = tree.prove(i).expect("proof");
-            assert!(proof.verify(root), "proof failed at index {i}");
+            assert!(proof.matches_root(root), "proof failed at index {i}");
         }
         assert!(!to_hex32(&root).is_empty());
         assert_eq!(tree.layer_count(), 3);
@@ -888,8 +890,13 @@ mod tests {
         assert_eq!(tree.leaf_count(), 3);
         let root = tree.root().unwrap();
         let proof2 = tree.prove(2).unwrap();
-        assert!(proof2.verify(root));
-        assert!(verify_inclusion(b"c", &proof2.steps, root));
+        assert!(proof2.matches_root(root));
+        assert!(verify_inclusion(
+            b"c",
+            2,
+            &proof2.steps,
+            &tree.commitment().unwrap()
+        ));
     }
 
     #[test]
@@ -934,11 +941,10 @@ mod tests {
     #[test]
     fn indexed_proof_carries_index_and_verifies() {
         let tree = MerkleTree::from_leaves(["a", "b", "c", "d"].map(|s| s.as_bytes()));
-        let root = tree.root().unwrap();
         let idx = 2usize;
         let ip = tree.prove_indexed(idx).expect("indexed proof");
         assert_eq!(ip.index, idx);
-        assert!(ip.verify(root));
+        assert!(ip.verify(&tree.commitment().unwrap()));
         assert_eq!(ip.leaf_hex().len(), 64);
         assert_eq!(ip.steps().len(), ip.proof.steps.len());
     }
@@ -1004,7 +1010,7 @@ mod tests {
             leaf_hash: proof.leaf_hash,
             steps: parsed,
         };
-        assert!(rebuilt.verify(tree.root().unwrap()));
+        assert!(rebuilt.matches_root(tree.root().unwrap()));
 
         let with_space = parse_proof_steps(&format!(" {} ", spec.replace(',', ", "))).unwrap();
         assert_eq!(with_space, proof.steps);
@@ -1029,7 +1035,7 @@ mod tests {
         let root = from_hashed.root().expect("root");
         for (i, expected_hash) in hashes.iter().enumerate() {
             let proof = from_hashed.prove(i).expect("proof");
-            assert!(proof.verify(root));
+            assert!(proof.matches_root(root));
             assert_eq!(proof.leaf_hash, *expected_hash);
         }
     }
@@ -1048,7 +1054,7 @@ mod tests {
         assert_eq!(single.root(), Some(only));
         let proof = single.prove(0).expect("proof");
         assert!(proof.steps.is_empty());
-        assert!(proof.verify(only));
+        assert!(proof.matches_root(only));
     }
 
     #[test]
@@ -1087,11 +1093,10 @@ mod tests {
     #[test]
     fn prove_many_preserves_order_and_duplicates() {
         let tree = MerkleTree::from_leaves(["a", "b", "c", "d"]);
-        let root = tree.root().expect("root");
         let multi = tree.prove_many([2, 0, 2]).expect("in range");
         assert_eq!(multi.indices(), vec![2, 0, 2]);
         assert_eq!(multi.len(), 3);
-        assert!(multi.verify(root));
+        assert!(multi.verify(&tree.commitment().unwrap()));
         assert_eq!(multi.proofs[0].proof.leaf_hash, hash_leaf(b"c"));
         assert_eq!(multi.proofs[1].proof.leaf_hash, hash_leaf(b"a"));
         assert_eq!(multi.proofs[0], multi.proofs[2]);
@@ -1115,11 +1120,12 @@ mod tests {
             .prove_many(core::iter::empty::<usize>())
             .expect("empty");
         assert!(none.is_empty());
-        assert!(none.verify(root));
+        assert!(none.matches_root(root));
+        assert!(!none.verify(&tree.commitment().unwrap()));
 
         let all = tree.prove_all();
         assert_eq!(all.indices(), vec![0, 1, 2]);
-        assert!(all.verify(root));
+        assert!(all.verify(&tree.commitment().unwrap()));
         for (i, item) in all.proofs.iter().enumerate() {
             assert_eq!(item.index, i);
             assert_eq!(item.proof, tree.prove(i).unwrap());
@@ -1129,9 +1135,8 @@ mod tests {
     #[test]
     fn prove_many_odd_leaf_count_matches_single_proofs() {
         let tree = MerkleTree::from_leaves(["a", "b", "c"]);
-        let root = tree.root().expect("root");
         let multi = tree.prove_many([0, 2]).expect("in range");
-        assert!(multi.verify(root));
+        assert!(multi.verify(&tree.commitment().unwrap()));
         assert_eq!(multi.proofs[0].proof, tree.prove(0).unwrap());
         assert_eq!(multi.proofs[1].proof, tree.prove(2).unwrap());
     }
@@ -1159,9 +1164,9 @@ mod tests {
             assert!(compact.siblings.is_empty(), "n={n}");
             if n == 0 {
                 assert!(compact.is_empty());
-                assert!(compact.verify([0u8; 32]));
+                assert!(compact.matches_root([0u8; 32]));
             } else {
-                assert!(compact.verify(tree.root().unwrap()), "n={n}");
+                assert!(compact.verify(&tree.commitment().unwrap()), "n={n}");
             }
         }
     }
@@ -1171,7 +1176,7 @@ mod tests {
         let tree = MerkleTree::from_leaves(["a", "b", "c", "d"]);
         let compact = tree.prove_compact([0, 1]).expect("in range");
         assert_eq!(compact.sibling_count(), 1);
-        assert!(compact.verify(tree.root().unwrap()));
+        assert!(compact.verify(&tree.commitment().unwrap()));
         let naive = tree.prove_many([0, 1]).expect("in range");
         let naive_hashes: usize = naive.proofs.iter().map(|p| p.proof.steps.len()).sum();
         assert!(compact.sibling_count() < naive_hashes);
@@ -1231,7 +1236,7 @@ mod tests {
         );
         let compact = tree.prove_compact([0, 4]).expect("in range");
         assert_eq!(
-            compact.verify_with(HashAlgorithm::Poseidon, tree.root().unwrap()),
+            compact.verify_with(HashAlgorithm::Poseidon, &tree.commitment().unwrap()),
             Ok(true)
         );
     }

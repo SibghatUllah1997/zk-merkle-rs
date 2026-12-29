@@ -30,15 +30,15 @@ names those values; the full registry lives in [Domain tags](domains.md).
 ## Choosing an algorithm
 
 `HashAlgorithm` is the public selector. SHA-256 is the default for
-`MerkleTree::from_leaves` and `InclusionProof::verify`. To hash with BLAKE3:
+`MerkleTree::from_leaves` and for every `verify` method. To hash with BLAKE3:
 
 ```rust,ignore
 use merkle_tree::{HashAlgorithm, MerkleTree};
 
 let tree = MerkleTree::try_from_leaves_with(HashAlgorithm::Blake3, ["a", "b"])?;
-let root = tree.root().expect("root");
-let proof = tree.prove(0).expect("proof");
-assert!(proof.verify_with(HashAlgorithm::Blake3, root)?);
+let commitment = tree.commitment().expect("not empty");
+let proof = tree.prove_indexed(0).expect("proof");
+assert!(proof.verify_with(HashAlgorithm::Blake3, &commitment)?);
 # Ok::<(), merkle_tree::HashNotImplemented>(())
 ```
 

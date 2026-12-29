@@ -29,7 +29,7 @@ Fast, tiny, no_std-friendly SHA-256 Merkle tree with inclusion proofs and a clea
 - Chunking: split buffers or `Read` streams into fixed-size leaves (`chunk_bytes`, `chunk_reader`)
 - Append-only log: `MerkleLog` records a root checkpoint after each append or batch
 - Contiguous layout: all hashes sit in one buffer; `hash_count`, `storage_bytes`, and `layer_hashes` expose it
-- Security: `committed_root` binds a root to its leaf count, and `verify_committed` checks index, depth, and sides; see `book/security.md`. Proof-of-reserves gaps are in `book/threat-model.md`.
+- Security: `verify` takes a `TreeCommitment` (root plus leaf count) and checks index, depth, and sides, so the repeated last leaf of an odd tree is not accepted. `matches_root` is the weaker check against a bare root, and is named that way on purpose; see `book/security.md`. Proof-of-reserves gaps are in `book/threat-model.md`.
 - Domain tags: `DomainKind` names the `0x00`/`0x01`/`0x02` prefixes and the reserved Poseidon/Rescue values
 - Feature flags: `merkle_tree::features` reports which optional hashes this build compiled with
 - Book: `mdbook build` / `mdbook serve` from the repo root (source in `book/`, including variants, padding, and domains)
@@ -57,7 +57,7 @@ Build the `merkle` binary (needs the default `std` feature) to print roots and c
 ```bash
 cargo run --bin merkle -- build a b c d
 cargo run --bin merkle -- prove --index 2 a b c d
-cargo run --bin merkle -- verify --leaf c --root <root-hex> --steps <L|R:hex,...>
+cargo run --bin merkle -- verify --leaf c --commitment <n:hex> --index 2 --steps <L|R:hex,...>
 cargo run --features merkle_sum --bin merkle -- sum-build balances.csv
 cargo run --features merkle_sum --bin merkle -- sum-prove balances.csv --account <id-hex> > proof.txt
 cargo run --features merkle_sum --bin merkle -- sum-verify proof.txt --root <root-hex> --sum <total>
@@ -68,7 +68,7 @@ cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --r
 cargo run --features merkle_sum --bin merkle -- solvency liabilities.csv --root <root-hex> --sum <total> --reserves <amount>
 ```
 
-`build` prints a 64-character lowercase hex root. `prove` prints `root`, `index`, `leaf_hash`, and compact `steps` that `verify` consumes. `sum-build` (needs `merkle_sum`) reads `account_id,amount` CSV and prints `root`, `sum`, `count`, and `committed`. `sum-prove` exports one account's proof as `key=value` lines, and `sum-verify` checks that file against the published root and total (`--count` also checks the committed wrap). `sum-prove-many` / `sum-verify-many` do the same for several accounts in one file. `sum-absent` / `sum-verify-absent` do the same for a missing account id in a strictly sorted CSV, and `sum-absent-compact` / `sum-verify-absent-compact` prove several missing ids with one shared set of neighbour siblings. `sum-diff` compares two liabilities CSVs and lists the added, removed, and changed accounts with both totals; `--max-removed` and `--max-net-decrease` make it exit 1 when too many accounts disappear or the total drops too far, `--max-added` and `--max-net-increase` do the same when too many accounts appear or the total jumps, `--max-account-change` fails when any single balance moves too far (even if the total stays flat), `--max-inflow` and `--max-outflow` fail when those changed balances move too much value in total, `--max-added-amount` and `--max-removed-amount` fail when new or dropped accounts move too much value in total (even if the published total stays flat), `--max-added-account` and `--max-removed-account` fail when any one of those new or dropped accounts is too large, `--max-increase` and `--max-decrease` fail when any one existing balance rises or falls too far, `--max-increased` and `--max-decreased` fail when too many existing balances rise or fall, `--max-changed` fails when too many existing balances move at all, `--max-turnover` fails when those moves add up to too much value both ways, `--max-churn` fails when new and dropped accounts add up to too much value together, `--max-volume` fails when those changed, new and dropped amounts add up together, `--directions` adds a line with how many changed balances rose and how many fell, `--flows` adds how much value those moves totalled, `--churn` adds how much value appeared or disappeared with new and dropped accounts, `--largest-churn` names the biggest of those new and dropped accounts, `--largest-flows` names the biggest rise and fall among changed balances, and `--summary` prints a single `added=… removed=… changed=… unchanged=… net=…` line instead of every account. `solvency` rebuilds the tree from an independent liabilities CSV and reports total, root, duplicate-id, and reserve-coverage results; any mismatch exits 1.
+`build` prints a 64-character lowercase hex root. `prove` prints `root`, `commitment`, `index`, `leaf_hash`, and compact `steps`; `verify` needs the commitment, index, and steps back. `sum-build` (needs `merkle_sum`) reads `account_id,amount` CSV and prints `root`, `sum`, `count`, and `committed`. `sum-prove` exports one account's proof as `key=value` lines, and `sum-verify` checks that file against the published root and total (`--count` also checks the committed wrap). `sum-prove-many` / `sum-verify-many` do the same for several accounts in one file. `sum-absent` / `sum-verify-absent` do the same for a missing account id in a strictly sorted CSV, and `sum-absent-compact` / `sum-verify-absent-compact` prove several missing ids with one shared set of neighbour siblings. `sum-diff` compares two liabilities CSVs and lists the added, removed, and changed accounts with both totals; `--max-removed` and `--max-net-decrease` make it exit 1 when too many accounts disappear or the total drops too far, `--max-added` and `--max-net-increase` do the same when too many accounts appear or the total jumps, `--max-account-change` fails when any single balance moves too far (even if the total stays flat), `--max-inflow` and `--max-outflow` fail when those changed balances move too much value in total, `--max-added-amount` and `--max-removed-amount` fail when new or dropped accounts move too much value in total (even if the published total stays flat), `--max-added-account` and `--max-removed-account` fail when any one of those new or dropped accounts is too large, `--max-increase` and `--max-decrease` fail when any one existing balance rises or falls too far, `--max-increased` and `--max-decreased` fail when too many existing balances rise or fall, `--max-changed` fails when too many existing balances move at all, `--max-turnover` fails when those moves add up to too much value both ways, `--max-churn` fails when new and dropped accounts add up to too much value together, `--max-volume` fails when those changed, new and dropped amounts add up together, `--directions` adds a line with how many changed balances rose and how many fell, `--flows` adds how much value those moves totalled, `--churn` adds how much value appeared or disappeared with new and dropped accounts, `--largest-churn` names the biggest of those new and dropped accounts, `--largest-flows` names the biggest rise and fall among changed balances, and `--summary` prints a single `added=… removed=… changed=… unchanged=… net=…` line instead of every account. `solvency` rebuilds the tree from an independent liabilities CSV and reports total, root, duplicate-id, and reserve-coverage results; any mismatch exits 1.
 
 The [CLI runbook](book/runbook.md) walks through every command and exit code. A static [demo page](demo/index.html) verifies those proofs in the browser.
 
@@ -86,7 +86,7 @@ Grow an append-only log and print the root after each mutation:
 cargo run --example append_only_log
 ```
 
-Show why a count-bound root is needed when odd layers duplicate the last hash:
+Show why a verifier needs the leaf count when odd layers duplicate the last hash:
 
 ```bash
 cargo run --example committed_root
@@ -100,22 +100,24 @@ use merkle_tree::{verify_inclusion, MerkleTree};
 
 let leaves = [b"a".as_ref(), b"b", b"c", b"d"];
 let tree = MerkleTree::from_leaves(leaves);
-let root = tree.root().expect("root");
+
+// Publish this: the root together with the number of leaves.
+let commitment = tree.commitment().expect("not empty");
 
 // Create and verify a proof for the leaf at index 2 ("c")
-let proof = tree.prove(2).expect("proof");
-assert!(proof.verify(root));
+let proof = tree.prove_indexed(2).expect("proof");
+assert!(proof.verify(&commitment));
 
 // Or verify using the free function with raw leaf data:
-assert!(verify_inclusion(b"c", &proof.steps, root));
+assert!(verify_inclusion(b"c", 2, proof.steps(), &commitment));
 
 // Naive multiproof: independent paths, no sibling sharing
 let multi = tree.prove_many([0, 2]).expect("in range");
-assert!(multi.verify(root));
+assert!(multi.verify(&commitment));
 
 // Compact multiproof: overlapping siblings stored once
 let compact = tree.prove_compact([0, 2]).expect("in range");
-assert!(compact.verify(root));
+assert!(compact.verify(&commitment));
 ```
 
 ### Benchmarks (micro, one-shot)

@@ -1,7 +1,7 @@
 //! Show why a count-bound root is needed when odd layers duplicate the last hash.
 //!
 //! Three leaves and the same three plus a copied last leaf share a plain root.
-//! `committed_root` binds the digest to the leaf count so a verifier can reject
+//! `commitment` binds the digest to the leaf count so a verifier can reject
 //! the extra copy.
 //!
 //! ```text
@@ -39,14 +39,9 @@ fn run() -> io::Result<()> {
         "duplicate-last padding makes these plain roots equal"
     );
 
-    let c3 = three.committed_root().expect("non-empty");
-    let c4 = four.committed_root().expect("non-empty");
-    writeln!(
-        io::stdout(),
-        "committed_three={} committed_four={}",
-        merkle_tree::to_hex32(&c3),
-        merkle_tree::to_hex32(&c4)
-    )?;
+    let c3 = three.commitment().expect("non-empty");
+    let c4 = four.commitment().expect("non-empty");
+    writeln!(io::stdout(), "committed_three={c3} committed_four={c4}")?;
     assert_ne!(c3, c4);
     writeln!(
         io::stdout(),
@@ -57,15 +52,15 @@ fn run() -> io::Result<()> {
     )?;
 
     let ghost = four.prove_indexed(3).expect("copied leaf");
-    assert!(ghost.verify(three.root().expect("root")));
+    assert!(ghost.proof.matches_root(three.root().expect("root")));
     assert!(
-        !ghost.verify_committed(c3, 3),
+        !ghost.verify(&c3),
         "ghost leaf must fail the three-leaf commitment"
     );
-    assert!(ghost.verify_committed(c4, 4));
+    assert!(ghost.verify(&c4));
     writeln!(
         io::stdout(),
-        "ghost_index=3 verifies_plain_three=true verifies_committed_three=false"
+        "ghost_index=3 matches_root_three=true verifies_three=false"
     )?;
     Ok(())
 }

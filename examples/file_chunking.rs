@@ -39,11 +39,11 @@ fn run() -> io::Result<()> {
     }
 
     let tree = MerkleTree::from_leaves(chunks.iter());
-    let root = tree.root().expect("non-empty");
+    let commitment = tree.commitment().expect("not empty");
     let last = chunks.len() - 1;
     let proof = tree.prove(last).expect("in range");
     assert!(
-        verify_inclusion(&chunks[last], &proof.steps, root),
+        verify_inclusion(&chunks[last], last, &proof.steps, &commitment),
         "last-chunk proof must verify"
     );
 

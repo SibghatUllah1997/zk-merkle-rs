@@ -14,13 +14,13 @@ fn every_chunk_has_a_verifiable_inclusion_proof() {
     assert_eq!(chunks.concat(), data);
 
     let tree = MerkleTree::from_leaves(chunks.iter().copied());
-    let root = tree.root().expect("root");
+    let commitment = tree.commitment().expect("not empty");
     assert_eq!(tree.leaf_count(), chunks.len());
 
     for (index, chunk) in chunks.iter().enumerate() {
         let proof = tree.prove(index).expect("in range");
         assert!(
-            verify_inclusion(chunk, &proof.steps, root),
+            verify_inclusion(chunk, index, &proof.steps, &commitment),
             "chunk {index} must verify"
         );
     }
@@ -54,7 +54,12 @@ fn reader_chunks_match_slice_chunks_and_the_tree() {
     }
 
     let tree = MerkleTree::from_leaves(from_reader.iter());
-    let root = tree.root().expect("root");
+    let commitment = tree.commitment().expect("not empty");
     let proof = tree.prove(0).expect("first");
-    assert!(verify_inclusion(&from_reader[0], &proof.steps, root));
+    assert!(verify_inclusion(
+        &from_reader[0],
+        0,
+        &proof.steps,
+        &commitment
+    ));
 }
