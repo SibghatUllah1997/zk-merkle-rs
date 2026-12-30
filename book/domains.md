@@ -63,6 +63,16 @@ cannot be replayed as a plain-tree hash:
 | Sum parent | `SUM_NODE_PREFIX` | `0x31` | `0x31 \|\| L.hash \|\| L.sum_be \|\| R.hash \|\| R.sum_be` |
 | Sum root commitment | `SUM_ROOT_COMMIT_PREFIX` | `0x32` | `0x32 \|\| leaf_count_be64 \|\| hash \|\| sum_be128` |
 
+The [ordered sum tree](sum-tree.md#ordered-trees) has its own three tags,
+because its nodes also hash a range of account ids. `node` below is
+`hash || sum_be || first_id || last_id`:
+
+| Domain | Constant | Byte | Input |
+| --- | --- | --- | --- |
+| Ordered leaf | `ORDERED_LEAF_PREFIX` | `0x33` | `0x33 \|\| account_id \|\| amount_be128` |
+| Ordered parent | `ORDERED_NODE_PREFIX` | `0x34` | `0x34 \|\| L node \|\| R node` |
+| Ordered root commitment | `ORDERED_ROOT_COMMIT_PREFIX` | `0x35` | `0x35 \|\| leaf_count_be64 \|\| root node` |
+
 `0x32` is the sum-tree counterpart of `0x02`: it binds the published
 `(hash, total)` to how many accounts were listed. See
 [Merkle sum trees](sum-tree.md).

@@ -71,22 +71,25 @@ impl core::str::FromStr for TreeCommitment {
     type Err = ParseCommitmentError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let (count, digest) = input
-            .trim()
-            .split_once(':')
-            .ok_or(ParseCommitmentError::MissingColon)?;
-        // u64::from_str also takes a leading `+`; one commitment, one spelling.
-        if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(ParseCommitmentError::BadLeafCount(String::from(count)));
-        }
-        let leaf_count = count
-            .parse()
-            .map_err(|_| ParseCommitmentError::BadLeafCount(String::from(count)))?;
-        Ok(Self {
-            digest: try_from_hex32(digest)?,
-            leaf_count,
-        })
+        let (leaf_count, digest) = parse_counted_digest(input)?;
+        Ok(Self { digest, leaf_count })
     }
+}
+
+/// Read `<leaf_count>:<64 hex digits>`, the text form of every commitment.
+pub(crate) fn parse_counted_digest(input: &str) -> Result<(u64, [u8; 32]), ParseCommitmentError> {
+    let (count, digest) = input
+        .trim()
+        .split_once(':')
+        .ok_or(ParseCommitmentError::MissingColon)?;
+    // u64::from_str also takes a leading `+`; one commitment, one spelling.
+    if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ParseCommitmentError::BadLeafCount(String::from(count)));
+    }
+    let leaf_count = count
+        .parse()
+        .map_err(|_| ParseCommitmentError::BadLeafCount(String::from(count)))?;
+    Ok((leaf_count, try_from_hex32(digest)?))
 }
 
 /// Why a string is not a `<leaf_count>:<hex>` commitment.

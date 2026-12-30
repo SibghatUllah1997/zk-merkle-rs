@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
-use crate::commitment::ParseCommitmentError;
+use crate::commitment::{parse_counted_digest, ParseCommitmentError};
 use crate::hashing::{to_hex32, try_from_hex32};
 use crate::proof::SiblingSide;
 
@@ -240,20 +240,8 @@ impl core::str::FromStr for SumCommitment {
     type Err = ParseCommitmentError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let (count, digest) = input
-            .trim()
-            .split_once(':')
-            .ok_or(ParseCommitmentError::MissingColon)?;
-        if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(ParseCommitmentError::BadLeafCount(String::from(count)));
-        }
-        let leaf_count = count
-            .parse()
-            .map_err(|_| ParseCommitmentError::BadLeafCount(String::from(count)))?;
-        Ok(Self {
-            digest: try_from_hex32(digest)?,
-            leaf_count,
-        })
+        let (leaf_count, digest) = parse_counted_digest(input)?;
+        Ok(Self { digest, leaf_count })
     }
 }
 
@@ -359,7 +347,7 @@ fn first_duplicate(leaves: &[SumLeaf]) -> Option<SumBuildError> {
 }
 
 /// First ordering problem in `leaves` when they must be strictly increasing.
-fn first_sorted_error(leaves: &[SumLeaf]) -> Option<SumBuildError> {
+pub(crate) fn first_sorted_error(leaves: &[SumLeaf]) -> Option<SumBuildError> {
     for i in 1..leaves.len() {
         match leaves[i].account_id.cmp(&leaves[i - 1].account_id) {
             core::cmp::Ordering::Greater => {}
@@ -699,7 +687,7 @@ impl MerkleSumTree {
 ///
 /// A level where the node is promoted (last node of an odd layer) has no
 /// sibling and contributes no step, so the shape depends on both values.
-fn expected_sides(mut index: usize, mut leaf_count: usize) -> Vec<SiblingSide> {
+pub(crate) fn expected_sides(mut index: usize, mut leaf_count: usize) -> Vec<SiblingSide> {
     let mut sides = Vec::new();
     while leaf_count > 1 {
         if index % 2 == 1 {
@@ -1102,9 +1090,14 @@ pub struct SumAbsenceNeighbor {
 /// Proof that `query` is not among the leaves of a sorted unique sum tree.
 ///
 /// The argument is two neighbouring inclusion proofs whose ids sandwich
-/// `query`. Consecutive indices mean no leaf sits between them, so the
-/// missing id cannot be in the tree. A query below the first leaf (or above
-/// the last) uses only the right (or left) neighbour.
+/// `query`. Consecutive indices mean no leaf sits between them. A query
+/// below the first leaf (or above the last) uses only the right (or left)
+/// neighbour.
+///
+/// The root does not show that the leaves are sorted, so this trusts the
+/// publisher. A tree with an account in the wrong place can support this proof
+/// for an id that it does contain. [`crate::ordered::OrderedSumTree`]
+/// checks the order as part of the proof.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SumAbsenceProof {

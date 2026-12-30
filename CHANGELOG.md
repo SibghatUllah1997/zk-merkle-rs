@@ -2,6 +2,8 @@
 
 ## 2026-12-30
 
+- `ordered::OrderedSumTree` is a sum tree whose nodes also hash the smallest and largest account id below them. Proofs check the order at every step, so one published commitment can never support both an inclusion and an absence proof for the same id, or list an id twice. An absence proof is one path instead of two.
+- The absence proof of `MerkleSumTree` relies on sorted leaves, and its root does not show that they are. A publisher could count an account in the total and still prove it missing. The docs said that this could not happen. They now say what the proof assumes.
 - **Breaking:** Sum-tree `verify` now takes a `SumCommitment`, the wrap of hash, total and leaf count, from `MerkleSumTree::commitment()`. It checks the published wrap for single, naive and compact proofs. The check against a bare `(hash, total)` is `matches_root`. An empty bundle no longer verifies, and a compact proof that claims `usize::MAX` leaves is rejected.
 - `SumCommitment` prints as `<leaf count>:<hex>` and parses back. `sum-build` prints it, and `sum-verify --commitment <n:hex>` checks it. `--root --sum` still works and says that it only checked the path.
 - The browser verifier takes the same wrap: `verifySumProof` and `verifySumAbsent` take `n:hex`, and `verifyInclusionProof` takes a commitment and an index.

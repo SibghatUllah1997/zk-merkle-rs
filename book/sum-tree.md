@@ -157,9 +157,16 @@ for a non-inclusion proof.
 ## Non-inclusion
 
 `prove_absent(account_id)` returns two neighbouring inclusion proofs whose
-ids sandwich the query. Consecutive indices mean no leaf sits in the gap,
-so that id cannot be in the tree. A query below the first leaf (or above
-the last) uses only the right (or left) neighbour.
+ids sandwich the query. Consecutive indices mean no leaf sits in the gap.
+A query below the first leaf (or above the last) uses only the right (or
+left) neighbour.
+
+This assumes the leaves are sorted, and the root does not show that they are.
+A publisher who puts an account in the wrong place can count it in the total
+and still produce a valid absence proof for it. `prove_absent` refuses an
+unsorted tree, but a dishonest publisher does not have to use `prove_absent`.
+Use an [ordered tree](#ordered-trees) when the verifier does not trust the
+publisher.
 
 ```rust
 # #[cfg(feature = "merkle_sum")]
@@ -197,6 +204,62 @@ with one `query=` line per missing id.
 An absence proof only shows that one id is missing from *this* tree. It
 does not show that every real customer was listed; see
 [Threat model](threat-model.md).
+
+## Ordered trees
+
+`merkle_tree::ordered::OrderedSumTree` is a sum tree that shows its own order.
+Every node carries the smallest and largest account id below it, and those are
+hashed with the rest:
+
+```text
+leaf.hash   = SHA-256(0x33 || account_id || amount_be16)
+node        = hash || sum_be16 || first_id || last_id
+parent.hash = SHA-256(0x34 || L node || R node)
+published   = SHA-256(0x35 || leaf_count_be8 || root node)
+```
+
+A parent is valid only if `L.last < R.first`, and neither child's range may be
+inverted. Every proof checks this at each step.
+
+For one published commitment, an account id cannot be proved both listed and
+missing, and cannot be listed twice. The publisher may hash any ranges they
+like. A leaf only verifies if its id lies inside the range of every node above
+it, and an absence proof opens a node whose ranges leave the id out. Both
+proofs see the same hashed ranges where their paths meet, so at most one of
+them can pass. `tests/ordered_sum.rs` tries this with random orders, repeated
+ids and invented ranges.
+
+An absence proof is a single path here, not two. It opens the parent where the
+id falls between the two children. An id outside the whole tree only needs the
+root node.
+
+```rust
+# #[cfg(feature = "merkle_sum")]
+# {
+use merkle_tree::ordered::OrderedSumTree;
+use merkle_tree::sum::SumLeaf;
+
+let tree = OrderedSumTree::from_sorted_leaves([
+    SumLeaf::new([1u8; 32], 40),
+    SumLeaf::new([3u8; 32], 8),
+])
+.expect("sorted");
+let commitment = tree.commitment().expect("non-empty");
+let missing = tree.prove_absent(&[2u8; 32]).expect("missing");
+assert!(missing.verify(&commitment).is_ok());
+assert!(tree.prove_absent(&[1u8; 32]).is_none());
+# }
+```
+
+The cost is 64 more bytes per node, and more to see: each sibling in a proof
+names the ids at both ends of its subtree. That is one more reason to use
+salted ids. The root differs from the plain sum tree's root, so publishing an
+ordered tree means publishing a new commitment. The CLI and the browser
+verifier still use the plain sum tree.
+
+It does not prove that everyone was listed. An account that was left out, or
+that was placed where its path breaks the order, has no inclusion proof, and
+its owner only finds out by asking for one.
 
 ## Serde
 

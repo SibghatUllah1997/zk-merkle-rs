@@ -62,6 +62,7 @@
 //! - [`log`] — append-only log with successive Merkle-root checkpoints
 //! - [`features`] — which optional crate features this build compiled with
 //! - `sum` (feature `merkle_sum`) — Merkle sum tree, inclusion proofs, a naive multi-account bundle (`prove_many`), sorted unique leaves, non-inclusion proofs, a published root bound to its leaf count (`commit_sum_root`), CSV leaves, layer totals, and serde-ready roots
+//! - `ordered` (feature `merkle_sum`) — sum tree that also hashes the range of account ids under each node, so an id cannot be proved both listed and missing
 //! - `solvency` (feature `merkle_sum`) — compare a published root and total with an independent liabilities snapshot, including whether account ids are strictly sorted
 //! - `range` (feature `zk-range`) — 64-bit Halo 2 range-check circuit (`0 <= amount < 2^64`)
 //! - `wasm` (feature `wasm`) — wasm-bindgen verifier for plain and sum-tree inclusion proofs
@@ -93,6 +94,9 @@ pub mod features;
 pub mod hashing;
 /// Append-only log with successive Merkle-root checkpoints.
 pub mod log;
+/// Merkle sum tree whose hashes show that the account ids are in order.
+#[cfg(feature = "merkle_sum")]
+pub mod ordered;
 /// Inclusion proofs, compact L/R step encoding, and multi-leaf proofs.
 pub mod proof;
 /// 64-bit Halo 2 range-check circuit for proof-of-reserves amounts.
@@ -129,6 +133,11 @@ pub use hashing::{poseidon_hash_leaf, poseidon_hash_nodes};
 #[cfg(feature = "rescue")]
 pub use hashing::{rescue_hash_leaf, rescue_hash_nodes};
 pub use log::{LogCheckpoint, MerkleLog};
+#[cfg(feature = "merkle_sum")]
+pub use ordered::{
+    hash_ordered_nodes, OrderedAbsenceProof, OrderedCommitment, OrderedGap, OrderedInclusionProof,
+    OrderedNode, OrderedProofError, OrderedProofStep, OrderedSumTree,
+};
 pub use proof::{
     parse_proof_steps, proof_depth, verify_inclusion, verify_inclusion_compact,
     verify_inclusion_compact_with, verify_inclusion_many, verify_inclusion_many_with,

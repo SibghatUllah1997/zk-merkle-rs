@@ -56,6 +56,11 @@ shows that one id is absent from *this* tree, not that every real
 customer was listed. Users should treat "not in the tree" as "not
 proven", not as "zero".
 
+The absence proof of the plain sum tree also trusts the publisher to have
+sorted the leaves. If they did not, an account can be counted in the total and
+still be "proved" missing. An [ordered tree](sum-tree.md#ordered-trees) closes
+that: the same id can never have both proofs.
+
 ## Timing
 
 A root is a snapshot. Solvency can change the moment after it is hashed.
