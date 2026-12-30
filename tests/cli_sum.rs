@@ -40,17 +40,20 @@ fn sum_build_prints_root_hash_and_total() {
     ])
     .unwrap();
     let (hash, total) = tree.root().unwrap();
-    let committed = tree.committed_root().unwrap();
+    let committed = tree.commitment().unwrap();
     assert_eq!(
         printed,
         format!(
             "root={}\nsum={total}\ncount=3\ncommitted={}\n",
             to_hex32(&hash),
-            to_hex32(&committed)
+            to_hex32(&committed.digest)
         )
     );
     assert_eq!(total, 50);
-    assert_eq!(committed, commit_sum_root(&tree.root_node().unwrap(), 3));
+    assert_eq!(
+        committed.digest,
+        commit_sum_root(&tree.root_node().unwrap(), 3)
+    );
 }
 
 #[test]

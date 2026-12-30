@@ -117,7 +117,7 @@ pub fn verify_sum_proof(proof_text: &str, root_hex: &str, total_sum: &str) -> Ve
         Err(err) => return Verdict::fail(format!("proof: {err}")),
     };
 
-    let mut verdict = match proof.verify(&leaf, &SumNode::new(hash, sum)) {
+    let mut verdict = match proof.matches_root(&leaf, &SumNode::new(hash, sum)) {
         Ok(()) => Verdict::pass(),
         Err(err) => Verdict::fail(err.to_string()),
     };
@@ -167,7 +167,7 @@ pub fn verify_sum_absent(proof_text: &str, root_hex: &str, total_sum: &str) -> V
         Err(err) => return Verdict::fail(format!("proof: {err}")),
     };
 
-    let mut verdict = match proof.verify(&SumNode::new(hash, sum)) {
+    let mut verdict = match proof.matches_root(&SumNode::new(hash, sum)) {
         Ok(()) => Verdict::pass(),
         Err(err) => Verdict::fail(err.to_string()),
     };

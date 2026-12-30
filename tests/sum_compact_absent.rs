@@ -31,10 +31,8 @@ fn proves_gaps_below_between_and_above() {
         .prove_absent_compact([id(1), id(5), id(7), id(13)])
         .expect("all missing");
     assert_eq!(proof.len(), 4);
-    assert!(proof.verify(&root).is_ok());
-    assert!(proof
-        .verify_committed(tree.committed_root().unwrap(), 6)
-        .is_ok());
+    assert!(proof.matches_root(&root).is_ok());
+    assert!(proof.verify(&tree.commitment().unwrap()).is_ok());
 }
 
 #[test]
@@ -51,7 +49,7 @@ fn shares_siblings_compared_with_independent_proofs() {
         .map(|neighbor| neighbor.proof.steps.len())
         .sum();
     assert!(compact.compact.sibling_count() < naive_siblings);
-    assert!(compact.verify(&tree.root_node().unwrap()).is_ok());
+    assert!(compact.matches_root(&tree.root_node().unwrap()).is_ok());
 }
 
 #[test]
@@ -61,7 +59,7 @@ fn keeps_query_order_and_duplicates() {
         .prove_absent_compact([id(5), id(1), id(5)])
         .expect("missing");
     assert_eq!(proof.queries, vec![id(5), id(1), id(5)]);
-    assert!(proof.verify(&tree.root_node().unwrap()).is_ok());
+    assert!(proof.matches_root(&tree.root_node().unwrap()).is_ok());
 }
 
 #[test]
@@ -83,9 +81,9 @@ fn empty_request_is_vacuous() {
         .expect("empty request");
     assert!(proof.is_empty());
     assert_eq!(proof.neighbor_count(), 0);
-    assert!(proof.verify(&tree.root_node().unwrap()).is_ok());
+    assert!(proof.matches_root(&tree.root_node().unwrap()).is_ok());
     assert!(SumCompactAbsentProof::default()
-        .verify(&tree.root_node().unwrap())
+        .matches_root(&tree.root_node().unwrap())
         .is_ok());
 }
 
@@ -94,10 +92,12 @@ fn rejects_a_different_root_or_wrong_count() {
     let tree = even_tree(5);
     let other = even_tree(6);
     let proof = tree.prove_absent_compact([id(3), id(5)]).expect("missing");
-    assert!(proof.verify(&other.root_node().unwrap()).is_err());
-    let commitment = tree.committed_root().unwrap();
-    assert!(proof.verify_committed(commitment, 5).is_ok());
-    assert!(proof.verify_committed(commitment, 6).is_err());
+    assert!(proof.matches_root(&other.root_node().unwrap()).is_err());
+    let commitment = tree.commitment().unwrap();
+    assert!(proof.verify(&commitment).is_ok());
+    let mut wrong = commitment;
+    wrong.leaf_count = 6;
+    assert!(proof.verify(&wrong).is_err());
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn rejects_a_query_that_is_actually_present() {
     // Leaf 4 is in the tree, and is also the right neighbour of id 3.
     proof.queries = vec![id(4)];
     assert_eq!(
-        proof.verify(&tree.root_node().unwrap()),
+        proof.matches_root(&tree.root_node().unwrap()),
         Err(AbsenceError::NotBounded)
     );
 }
@@ -123,7 +123,7 @@ fn rejects_neighbours_that_are_not_adjacent() {
         compact: wide,
     };
     assert!(matches!(
-        forged.verify(&tree.root_node().unwrap()),
+        forged.matches_root(&tree.root_node().unwrap()),
         Err(AbsenceError::NotAdjacent { left: 0, right: 5 })
     ));
 }
@@ -137,7 +137,7 @@ fn rejects_end_gaps_that_skip_leaves() {
         compact: tree.prove_compact([1]).expect("in range"),
     };
     assert!(matches!(
-        skip_first.verify(&tree.root_node().unwrap()),
+        skip_first.matches_root(&tree.root_node().unwrap()),
         Err(AbsenceError::NotFirst { index: 1 })
     ));
     let skip_last = SumCompactAbsentProof {
@@ -145,7 +145,7 @@ fn rejects_end_gaps_that_skip_leaves() {
         compact: tree.prove_compact([6]).expect("in range"),
     };
     assert!(matches!(
-        skip_last.verify(&tree.root_node().unwrap()),
+        skip_last.matches_root(&tree.root_node().unwrap()),
         Err(AbsenceError::NotLast {
             index: 6,
             leaf_count: 8
@@ -159,7 +159,7 @@ fn rejects_a_tampered_neighbour_amount() {
     let mut proof = tree.prove_absent_compact([id(3), id(9)]).expect("missing");
     proof.compact.leaves[0].amount += 1;
     assert!(matches!(
-        proof.verify(&tree.root_node().unwrap()),
+        proof.matches_root(&tree.root_node().unwrap()),
         Err(AbsenceError::Inclusion(_))
     ));
 }
@@ -173,11 +173,9 @@ fn works_for_every_tree_size_up_to_nineteen() {
         let proof = tree
             .prove_absent_compact(queries.iter().copied())
             .expect("odd ids are missing");
-        assert!(proof.verify(&root).is_ok(), "size {n}");
+        assert!(proof.matches_root(&root).is_ok(), "size {n}");
         assert!(
-            proof
-                .verify_committed(tree.committed_root().unwrap(), n)
-                .is_ok(),
+            proof.verify(&tree.commitment().unwrap()).is_ok(),
             "size {n} committed"
         );
     }
@@ -194,7 +192,7 @@ fn text_round_trips_and_still_verifies() {
     assert_eq!(text.matches("query=").count(), 4);
     let parsed = parse_sum_compact_absent_text(&text).expect("parses");
     assert_eq!(parsed, proof);
-    assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+    assert!(parsed.matches_root(&tree.root_node().unwrap()).is_ok());
 }
 
 #[test]
@@ -250,5 +248,5 @@ fn edited_text_fails_verification_not_parsing() {
     let text = sum_compact_absent_to_text(&proof);
     let edited = text.replacen("0.amount=20", "0.amount=21", 1);
     let parsed = parse_sum_compact_absent_text(&edited).expect("still parses");
-    assert!(parsed.verify(&tree.root_node().unwrap()).is_err());
+    assert!(parsed.matches_root(&tree.root_node().unwrap()).is_err());
 }

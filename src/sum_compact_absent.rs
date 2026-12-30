@@ -22,7 +22,7 @@
 ///     .prove_absent_compact([[2u8; 32], [4u8; 32]])
 ///     .expect("missing");
 /// assert_eq!(proof.len(), 2);
-/// assert!(proof.verify(&tree.root_node().unwrap()).is_ok());
+/// assert!(proof.matches_root(&tree.root_node().unwrap()).is_ok());
 /// ```
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -98,19 +98,23 @@ impl SumCompactAbsentProof {
         Ok(())
     }
 
-    /// Verify the neighbours against `root`, then that they bound every query.
+    /// Verify the neighbours against a bare `root`, then that they bound every
+    /// query.
     ///
-    /// An empty query list is vacuously true for any root.
-    pub fn verify(&self, root: &SumNode) -> Result<(), AbsenceError> {
+    /// An empty query list matches any root. Use [`Self::verify`] against a
+    /// [`SumCommitment`] to bind the published leaf count.
+    pub fn matches_root(&self, root: &SumNode) -> Result<(), AbsenceError> {
         if self.queries.is_empty() {
             return Ok(());
         }
-        self.compact.verify(root)?;
+        self.compact.matches_root(root)?;
         self.check_bounds()
     }
 
-    /// Like [`Self::verify`], but against a published [`commit_sum_root`]
-    /// wrap for `leaf_count` accounts.
+    /// Like [`Self::matches_root`], but neighbour paths must match a
+    /// published [`SumCommitment`].
+    ///
+    /// An empty query list proves nothing, so it does not verify.
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -120,20 +124,18 @@ impl SumCompactAbsentProof {
     ///     SumLeaf::new([3u8; 32], 8),
     /// ])
     /// .expect("sorted");
-    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let commitment = tree.commitment().expect("non-empty");
     /// let proof = tree.prove_absent_compact([[2u8; 32]]).expect("missing");
-    /// assert!(proof.verify_committed(commitment, 2).is_ok());
-    /// assert!(proof.verify_committed(commitment, 3).is_err());
+    /// assert!(proof.verify(&commitment).is_ok());
+    /// let mut wrong = commitment;
+    /// wrong.leaf_count = 3;
+    /// assert!(proof.verify(&wrong).is_err());
     /// ```
-    pub fn verify_committed(
-        &self,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), AbsenceError> {
+    pub fn verify(&self, commitment: &SumCommitment) -> Result<(), AbsenceError> {
         if self.queries.is_empty() {
-            return Ok(());
+            return Err(AbsenceError::EmptyProof);
         }
-        self.compact.verify_committed(commitment, leaf_count)?;
+        self.compact.verify(commitment)?;
         self.check_bounds()
     }
 }

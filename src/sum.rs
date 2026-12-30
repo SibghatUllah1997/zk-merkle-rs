@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
+use crate::commitment::ParseCommitmentError;
 use crate::hashing::{to_hex32, try_from_hex32};
 use crate::proof::SiblingSide;
 
@@ -174,6 +175,86 @@ pub fn commit_sum_root(root: &SumNode, leaf_count: u64) -> [u8; 32] {
     hasher.update(root.hash);
     hasher.update(root.sum.to_be_bytes());
     hasher.finalize().into()
+}
+
+/// A published sum-tree root bound to the number of leaves under it.
+///
+/// Get one from [`MerkleSumTree::commitment`] and pass it to `verify`.
+/// It prints as `<leaf_count>:<64 hex digits>` of the `0x32` wrap, and
+/// parses back with `str::parse`.
+///
+/// ```
+/// use merkle_tree::sum::{MerkleSumTree, SumCommitment, SumLeaf};
+///
+/// let leaves = [
+///     SumLeaf::new([1u8; 32], 40),
+///     SumLeaf::new([2u8; 32], 2),
+///     SumLeaf::new([3u8; 32], 8),
+/// ];
+/// let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
+/// let published = tree.commitment().expect("non-empty").to_string();
+///
+/// let commitment: SumCommitment = published.parse()?;
+/// assert_eq!(commitment.leaf_count, 3);
+/// assert!(tree.prove(2).expect("in range").verify(&leaves[2], &commitment).is_ok());
+/// # Ok::<(), merkle_tree::ParseCommitmentError>(())
+/// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SumCommitment {
+    /// `commit_sum_root(root, leaf_count)`, not the bare `(hash, total)`.
+    pub digest: [u8; 32],
+    /// Number of leaves the tree was built from.
+    pub leaf_count: u64,
+}
+
+impl SumCommitment {
+    /// Commit to a bare `(hash, total)` that is known to cover `leaf_count` leaves.
+    pub fn from_root(root: &SumNode, leaf_count: u64) -> Self {
+        Self {
+            digest: commit_sum_root(root, leaf_count),
+            leaf_count,
+        }
+    }
+
+    /// `true` when `root` is the bare `(hash, total)` behind this wrap.
+    pub fn opens_to(&self, root: &SumNode) -> bool {
+        commit_sum_root(root, self.leaf_count) == self.digest
+    }
+
+    /// Leaf count as a `usize`, or `None` when this target cannot index that
+    /// many leaves. Casting instead would check a 32-bit verifier against a
+    /// smaller tree than the one that was published.
+    pub(crate) fn leaves(&self) -> Option<usize> {
+        usize::try_from(self.leaf_count).ok()
+    }
+}
+
+impl core::fmt::Display for SumCommitment {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}:{}", self.leaf_count, to_hex32(&self.digest))
+    }
+}
+
+impl core::str::FromStr for SumCommitment {
+    type Err = ParseCommitmentError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        let (count, digest) = input
+            .trim()
+            .split_once(':')
+            .ok_or(ParseCommitmentError::MissingColon)?;
+        if count.is_empty() || !count.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ParseCommitmentError::BadLeafCount(String::from(count)));
+        }
+        let leaf_count = count
+            .parse()
+            .map_err(|_| ParseCommitmentError::BadLeafCount(String::from(count)))?;
+        Ok(Self {
+            digest: try_from_hex32(digest)?,
+            leaf_count,
+        })
+    }
 }
 
 /// Two subtree sums whose total does not fit in `u128`.
@@ -577,9 +658,9 @@ impl MerkleSumTree {
     /// Returns `None` for an empty tree. Prefer this over the bare
     /// `(hash, total)` when a verifier should reject a proof that claims a
     /// different number of accounts.
-    pub fn committed_root(&self) -> Option<[u8; 32]> {
+    pub fn commitment(&self) -> Option<SumCommitment> {
         self.root_node()
-            .map(|node| commit_sum_root(&node, self.len() as u64))
+            .map(|node| SumCommitment::from_root(&node, self.len() as u64))
     }
 
     /// Number of leaves.
@@ -658,8 +739,8 @@ pub struct SumInclusionProof {
     /// Number of leaves in the tree the proof was made for.
     ///
     /// This fixes the expected path shape. The bare root hash does not pin
-    /// that count; publish [`commit_sum_root`] and check it with
-    /// [`Self::verify_committed`].
+    /// that count; publish [`MerkleSumTree::commitment`] and check it with
+    /// [`Self::verify`].
     pub leaf_count: usize,
     /// Sibling nodes from the leaf layer up to just below the root.
     pub steps: Vec<SumProofStep>,
@@ -708,6 +789,8 @@ pub enum SumProofError {
     /// The rebuilt `(hash, total, leaf_count)` wrap does not match the
     /// published commitment.
     CommitmentMismatch,
+    /// An empty bundle proves nothing.
+    EmptyProof,
     /// A compact multiproof ran out of sibling nodes before the root.
     MissingSibling,
     /// A compact multiproof had leftover sibling nodes after the root.
@@ -743,6 +826,7 @@ impl core::fmt::Display for SumProofError {
             SumProofError::CommitmentMismatch => {
                 write!(f, "rebuilt root does not match the committed sum root")
             }
+            SumProofError::EmptyProof => write!(f, "empty proof does not verify"),
             SumProofError::MissingSibling => {
                 write!(f, "compact proof ran out of sibling nodes")
             }
@@ -799,9 +883,12 @@ impl SumInclusionProof {
         Ok(node)
     }
 
-    /// Verify that `leaf` is in the tree with root `root` and that the
-    /// sibling sums along the path add up to `root.sum`.
-    pub fn verify(&self, leaf: &SumLeaf, root: &SumNode) -> Result<(), SumProofError> {
+    /// Verify that `leaf` hashes and sums to the bare root `root`.
+    ///
+    /// This does not check the published leaf count: a proof that claims
+    /// another tree size can still pass when the `(hash, total)` happens
+    /// to match. Use [`Self::verify`] against a [`SumCommitment`].
+    pub fn matches_root(&self, leaf: &SumLeaf, root: &SumNode) -> Result<(), SumProofError> {
         let computed = self.compute_root(leaf)?;
         if computed.hash != root.hash {
             return Err(SumProofError::HashMismatch);
@@ -815,12 +902,12 @@ impl SumInclusionProof {
         Ok(())
     }
 
-    /// Verify `leaf` against a published [`commit_sum_root`] wrap.
+    /// Verify `leaf` against a published [`SumCommitment`].
     ///
-    /// Rebuilds the path like [`Self::verify`], then checks that this
-    /// proof's stored count is exactly `leaf_count` and that the wrap of
-    /// the rebuilt node matches `commitment`. A proof for a different
-    /// sized tree fails even when the bare root hash would still match.
+    /// Rebuilds the path like [`Self::matches_root`], then checks that this
+    /// proof's stored count is the committed count and that the wrap of
+    /// the rebuilt node matches. A proof for a different sized tree fails
+    /// even when the bare root hash would still match.
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -831,17 +918,17 @@ impl SumInclusionProof {
     ///     SumLeaf::new([3u8; 32], 8),
     /// ];
     /// let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
-    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let commitment = tree.commitment().expect("non-empty");
     /// let proof = tree.prove(1).expect("in range");
-    /// assert!(proof.verify_committed(&leaves[1], commitment, 3).is_ok());
-    /// assert!(proof.verify_committed(&leaves[1], commitment, 4).is_err());
+    /// assert!(proof.verify(&leaves[1], &commitment).is_ok());
+    /// let mut wrong = commitment;
+    /// wrong.leaf_count = 4;
+    /// assert!(proof.verify(&leaves[1], &wrong).is_err());
     /// ```
-    pub fn verify_committed(
-        &self,
-        leaf: &SumLeaf,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), SumProofError> {
+    pub fn verify(&self, leaf: &SumLeaf, commitment: &SumCommitment) -> Result<(), SumProofError> {
+        let Some(leaf_count) = commitment.leaves() else {
+            return Err(SumProofError::CommitmentMismatch);
+        };
         if self.leaf_count != leaf_count {
             return Err(SumProofError::CountMismatch {
                 claimed: self.leaf_count,
@@ -849,7 +936,7 @@ impl SumInclusionProof {
             });
         }
         let computed = self.compute_root(leaf)?;
-        if commit_sum_root(&computed, leaf_count as u64) != commitment {
+        if !commitment.opens_to(&computed) {
             return Err(SumProofError::CommitmentMismatch);
         }
         Ok(())
@@ -927,10 +1014,10 @@ impl SumMultiProof {
         counts.all(|count| count == first).then_some(first)
     }
 
-    /// Verify every contained proof against the same published root.
+    /// Verify every contained proof against the same bare root.
     ///
-    /// An empty bundle is treated as vacuously true for any root. The first
-    /// item that fails is returned; later items are not checked.
+    /// An empty bundle matches any root. The first item that fails is
+    /// returned; later items are not checked.
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -943,19 +1030,19 @@ impl SumMultiProof {
     /// let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
     /// let root = tree.root_node().expect("non-empty");
     /// let multi = tree.prove_many([0, 2]).expect("in range");
-    /// assert!(multi.verify(&root).is_ok());
+    /// assert!(multi.matches_root(&root).is_ok());
     /// ```
-    pub fn verify(&self, root: &SumNode) -> Result<(), SumProofError> {
+    pub fn matches_root(&self, root: &SumNode) -> Result<(), SumProofError> {
         self.items
             .iter()
-            .try_for_each(|item| item.proof.verify(&item.leaf, root))
+            .try_for_each(|item| item.proof.matches_root(&item.leaf, root))
     }
 
-    /// Verify every contained proof against a published [`commit_sum_root`]
-    /// wrap for `leaf_count` accounts.
+    /// Verify every contained proof against the same published commitment.
     ///
-    /// An empty bundle is vacuously true. A proof that claims a different
-    /// tree size fails even when the bare root hash would still match.
+    /// An empty bundle proves nothing, so it does not verify. A proof that
+    /// claims a different tree size fails even when the bare root hash
+    /// would still match.
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -966,20 +1053,20 @@ impl SumMultiProof {
     ///     SumLeaf::new([3u8; 32], 8),
     /// ];
     /// let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
-    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let commitment = tree.commitment().expect("non-empty");
     /// let multi = tree.prove_many([0, 2]).expect("in range");
-    /// assert!(multi.verify_committed(commitment, 3).is_ok());
-    /// assert!(multi.verify_committed(commitment, 4).is_err());
+    /// assert!(multi.verify(&commitment).is_ok());
+    /// let mut wrong = commitment;
+    /// wrong.leaf_count = 4;
+    /// assert!(multi.verify(&wrong).is_err());
     /// ```
-    pub fn verify_committed(
-        &self,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), SumProofError> {
-        self.items.iter().try_for_each(|item| {
-            item.proof
-                .verify_committed(&item.leaf, commitment, leaf_count)
-        })
+    pub fn verify(&self, commitment: &SumCommitment) -> Result<(), SumProofError> {
+        if self.is_empty() {
+            return Err(SumProofError::EmptyProof);
+        }
+        self.items
+            .iter()
+            .try_for_each(|item| item.proof.verify(&item.leaf, commitment))
     }
 }
 
@@ -1064,6 +1151,8 @@ pub enum AbsenceError {
     },
     /// `query` is not strictly outside / between the neighbour account ids.
     NotBounded,
+    /// An empty bundle proves nothing.
+    EmptyProof,
 }
 
 impl core::fmt::Display for AbsenceError {
@@ -1087,6 +1176,7 @@ impl core::fmt::Display for AbsenceError {
             AbsenceError::NotBounded => {
                 write!(f, "query is not strictly bounded by the neighbour ids")
             }
+            AbsenceError::EmptyProof => write!(f, "empty absence bundle does not verify"),
         }
     }
 }
@@ -1163,23 +1253,24 @@ impl SumAbsenceProof {
         }
     }
 
-    /// Check that `query` sits in a gap of the tree with root `root`.
+    /// Check that `query` sits in a gap of the tree with bare root `root`.
     ///
-    /// Neighbour inclusion is verified first, then the indices must be
+    /// Neighbour inclusion is checked first, then the indices must be
     /// consecutive (or the first / last leaf for an end gap) and the account
     /// ids must strictly sandwich `query`. Non-adjacent neighbours would let
-    /// a skipped leaf hide in the gap.
-    pub fn verify(&self, root: &SumNode) -> Result<(), AbsenceError> {
+    /// a skipped leaf hide in the gap. This does not bind the published
+    /// leaf count; use [`Self::verify`] against a [`SumCommitment`].
+    pub fn matches_root(&self, root: &SumNode) -> Result<(), AbsenceError> {
         self.check_neighbors(|neighbor| {
             neighbor
                 .proof
-                .verify(&neighbor.leaf, root)
+                .matches_root(&neighbor.leaf, root)
                 .map_err(Into::into)
         })
     }
 
-    /// Like [`Self::verify`], but neighbour paths must match a published
-    /// [`commit_sum_root`] wrap for `leaf_count` accounts.
+    /// Like [`Self::matches_root`], but neighbour paths must match a
+    /// published [`SumCommitment`].
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -1189,20 +1280,18 @@ impl SumAbsenceProof {
     ///     SumLeaf::new([3u8; 32], 8),
     /// ])
     /// .expect("sorted");
-    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let commitment = tree.commitment().expect("non-empty");
     /// let proof = tree.prove_absent(&[2u8; 32]).expect("missing");
-    /// assert!(proof.verify_committed(commitment, 2).is_ok());
-    /// assert!(proof.verify_committed(commitment, 3).is_err());
+    /// assert!(proof.verify(&commitment).is_ok());
+    /// let mut wrong = commitment;
+    /// wrong.leaf_count = 3;
+    /// assert!(proof.verify(&wrong).is_err());
     /// ```
-    pub fn verify_committed(
-        &self,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), AbsenceError> {
+    pub fn verify(&self, commitment: &SumCommitment) -> Result<(), AbsenceError> {
         self.check_neighbors(|neighbor| {
             neighbor
                 .proof
-                .verify_committed(&neighbor.leaf, commitment, leaf_count)
+                .verify(&neighbor.leaf, commitment)
                 .map_err(Into::into)
         })
     }
@@ -1267,19 +1356,21 @@ impl SumAbsentMultiProof {
         counts.all(|count| count == first).then_some(first)
     }
 
-    /// Verify every contained proof against the same published root.
+    /// Verify every contained proof against the same bare root.
     ///
-    /// An empty bundle is treated as vacuously true for any root. The first
-    /// item that fails is returned; later items are not checked.
-    pub fn verify(&self, root: &SumNode) -> Result<(), AbsenceError> {
-        self.items.iter().try_for_each(|item| item.verify(root))
+    /// An empty bundle matches any root. The first item that fails is
+    /// returned; later items are not checked.
+    pub fn matches_root(&self, root: &SumNode) -> Result<(), AbsenceError> {
+        self.items
+            .iter()
+            .try_for_each(|item| item.matches_root(root))
     }
 
-    /// Verify every contained proof against a published [`commit_sum_root`]
-    /// wrap for `leaf_count` accounts.
+    /// Verify every contained proof against the same published commitment.
     ///
-    /// An empty bundle is vacuously true. A proof that claims a different
-    /// tree size fails even when the bare root hash would still match.
+    /// An empty bundle proves nothing, so it does not verify. A proof that
+    /// claims a different tree size fails even when the bare root hash
+    /// would still match.
     ///
     /// ```
     /// use merkle_tree::sum::{MerkleSumTree, SumLeaf};
@@ -1289,19 +1380,20 @@ impl SumAbsentMultiProof {
     ///     SumLeaf::new([3u8; 32], 8),
     /// ])
     /// .expect("sorted");
-    /// let commitment = tree.committed_root().expect("non-empty");
+    /// let commitment = tree.commitment().expect("non-empty");
     /// let multi = tree.prove_absent_many([[2u8; 32]]).expect("missing");
-    /// assert!(multi.verify_committed(commitment, 2).is_ok());
-    /// assert!(multi.verify_committed(commitment, 3).is_err());
+    /// assert!(multi.verify(&commitment).is_ok());
+    /// let mut wrong = commitment;
+    /// wrong.leaf_count = 3;
+    /// assert!(multi.verify(&wrong).is_err());
     /// ```
-    pub fn verify_committed(
-        &self,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), AbsenceError> {
+    pub fn verify(&self, commitment: &SumCommitment) -> Result<(), AbsenceError> {
+        if self.is_empty() {
+            return Err(AbsenceError::EmptyProof);
+        }
         self.items
             .iter()
-            .try_for_each(|item| item.verify_committed(commitment, leaf_count))
+            .try_for_each(|item| item.verify(commitment))
     }
 }
 
@@ -1333,9 +1425,9 @@ impl MerkleSumTree {
     /// let root = tree.root_node().expect("non-empty");
     ///
     /// let proof = tree.prove(1).expect("in range");
-    /// assert!(proof.verify(&leaves[1], &root).is_ok());
+    /// assert!(proof.matches_root(&leaves[1], &root).is_ok());
     /// // Claiming a different balance fails.
-    /// assert!(proof.verify(&SumLeaf::new([2u8; 32], 3), &root).is_err());
+    /// assert!(proof.matches_root(&SumLeaf::new([2u8; 32], 3), &root).is_err());
     /// ```
     pub fn prove(&self, index: usize) -> Option<SumInclusionProof> {
         if index >= self.leaves.len() {
@@ -1378,7 +1470,7 @@ impl MerkleSumTree {
     /// .expect("sorted");
     /// let root = tree.root_node().expect("non-empty");
     /// let proof = tree.prove_absent(&[2u8; 32]).expect("missing");
-    /// assert!(proof.verify(&root).is_ok());
+    /// assert!(proof.matches_root(&root).is_ok());
     /// assert!(tree.prove_absent(&[1u8; 32]).is_none());
     /// ```
     pub fn prove_absent(&self, account_id: &AccountId) -> Option<SumAbsenceProof> {
@@ -1557,7 +1649,7 @@ impl std::error::Error for SumProofTextError {}
 /// let text = sum_proof_to_text(&leaves[0], &proof);
 /// let (leaf, parsed) = parse_sum_proof_text(&text).unwrap();
 /// assert_eq!(leaf, leaves[0]);
-/// assert!(parsed.verify(&leaf, &tree.root_node().unwrap()).is_ok());
+/// assert!(parsed.matches_root(&leaf, &tree.root_node().unwrap()).is_ok());
 /// ```
 pub fn sum_proof_to_text(leaf: &SumLeaf, proof: &SumInclusionProof) -> String {
     let mut out = format!(
@@ -1723,7 +1815,7 @@ fn write_absence_neighbor(out: &mut String, prefix: &str, neighbor: &SumAbsenceN
 /// let text = sum_absent_to_text(&proof);
 /// let parsed = parse_sum_absent_text(&text).unwrap();
 /// assert_eq!(parsed, proof);
-/// assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+/// assert!(parsed.matches_root(&tree.root_node().unwrap()).is_ok());
 /// ```
 pub fn sum_absent_to_text(proof: &SumAbsenceProof) -> String {
     let mut out = format!("kind=absent\naccount={}\n", to_hex32(&proof.query));
@@ -1934,7 +2026,7 @@ pub fn parse_sum_absent_text(text: &str) -> Result<SumAbsenceProof, SumProofText
 /// let text = sum_multi_to_text(&multi);
 /// let parsed = parse_sum_multi_text(&text).unwrap();
 /// assert_eq!(parsed, multi);
-/// assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+/// assert!(parsed.matches_root(&tree.root_node().unwrap()).is_ok());
 /// ```
 pub fn sum_multi_to_text(proof: &SumMultiProof) -> String {
     let mut out = format!("kind=multi\ncount={}\n", proof.items.len());
@@ -2086,7 +2178,7 @@ pub fn parse_sum_multi_text(text: &str) -> Result<SumMultiProof, SumProofTextErr
 /// let text = sum_absent_multi_to_text(&multi);
 /// let parsed = parse_sum_absent_multi_text(&text).unwrap();
 /// assert_eq!(parsed, multi);
-/// assert!(parsed.verify(&tree.root_node().unwrap()).is_ok());
+/// assert!(parsed.matches_root(&tree.root_node().unwrap()).is_ok());
 /// ```
 pub fn sum_absent_multi_to_text(proof: &SumAbsentMultiProof) -> String {
     let mut out = format!("kind=absent-multi\ncount={}\n", proof.items.len());
@@ -2333,6 +2425,22 @@ mod tests {
             commit_sum_root(&root, 4),
             crate::hashing::commit_root(&root.hash, 4)
         );
+    }
+
+    #[test]
+    fn sum_commitment_prints_and_parses() {
+        let tree = MerkleSumTree::from_leaves([leaf(1, 40), leaf(2, 2), leaf(3, 8)]).unwrap();
+        let commitment = tree.commitment().expect("non-empty");
+        let text = commitment.to_string();
+        assert!(text.starts_with("3:"));
+        let parsed: SumCommitment = text.parse().unwrap();
+        assert_eq!(parsed, commitment);
+        assert_eq!(
+            parsed.digest,
+            commit_sum_root(&tree.root_node().unwrap(), 3)
+        );
+        assert!(tree.prove(1).unwrap().verify(&leaf(2, 2), &parsed).is_ok());
+        assert!("no-colon".parse::<SumCommitment>().is_err());
     }
 
     #[test]
@@ -2635,9 +2743,9 @@ mod tests {
         assert_eq!(proof.query, [2u8; 32]);
         assert_eq!(proof.left.as_ref().unwrap().leaf.account_id, [1u8; 32]);
         assert_eq!(proof.right.as_ref().unwrap().leaf.account_id, [3u8; 32]);
-        assert_eq!(proof.verify(&root), Ok(()));
-        let commitment = tree.committed_root().unwrap();
-        assert_eq!(proof.verify_committed(commitment, 3), Ok(()));
+        assert_eq!(proof.matches_root(&root), Ok(()));
+        let commitment = tree.commitment().unwrap();
+        assert_eq!(proof.verify(&commitment), Ok(()));
         assert!(tree.prove_absent(&[3u8; 32]).is_none());
     }
 
@@ -2649,35 +2757,40 @@ mod tests {
         let below = tree.prove_absent(&[1u8; 32]).expect("below");
         assert!(below.left.is_none());
         assert_eq!(below.right.as_ref().unwrap().proof.leaf_index, 0);
-        assert_eq!(below.verify(&root), Ok(()));
+        assert_eq!(below.matches_root(&root), Ok(()));
 
         let above = tree.prove_absent(&[9u8; 32]).expect("above");
         assert!(above.right.is_none());
         assert_eq!(above.left.as_ref().unwrap().proof.leaf_index, 1);
-        assert_eq!(above.verify(&root), Ok(()));
+        assert_eq!(above.matches_root(&root), Ok(()));
 
-        let commitment = tree.committed_root().unwrap();
-        assert_eq!(below.verify_committed(commitment, 2), Ok(()));
-        assert_eq!(above.verify_committed(commitment, 2), Ok(()));
+        let commitment = tree.commitment().unwrap();
+        assert_eq!(below.verify(&commitment), Ok(()));
+        assert_eq!(above.verify(&commitment), Ok(()));
     }
 
     #[test]
     fn absence_committed_verification_rejects_a_wrong_count() {
         let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 10), leaf(3, 20), leaf(5, 30)])
             .expect("sorted");
-        let commitment = tree.committed_root().unwrap();
+        let commitment = tree.commitment().unwrap();
         let proof = tree.prove_absent(&[2u8; 32]).expect("missing");
+        let mut wrong = commitment;
+        wrong.leaf_count = 4;
         assert_eq!(
-            proof.verify_committed(commitment, 4),
+            proof.verify(&wrong),
             Err(AbsenceError::Inclusion(SumProofError::CountMismatch {
                 claimed: 3,
                 expected: 4
             }))
         );
         let other = MerkleSumTree::from_sorted_leaves([leaf(1, 10), leaf(3, 20)]).expect("sorted");
-        let foreign = other.committed_root().unwrap();
+        let foreign = SumCommitment {
+            digest: other.commitment().unwrap().digest,
+            leaf_count: 3,
+        };
         assert_eq!(
-            proof.verify_committed(foreign, 3),
+            proof.verify(&foreign),
             Err(AbsenceError::Inclusion(SumProofError::CommitmentMismatch))
         );
     }
@@ -2702,7 +2815,7 @@ mod tests {
             proof: tree.prove(2).unwrap(),
         });
         assert_eq!(
-            proof.verify(&root),
+            proof.matches_root(&root),
             Err(AbsenceError::NotAdjacent { left: 0, right: 2 })
         );
     }
@@ -2713,7 +2826,7 @@ mod tests {
         let root = tree.root_node().unwrap();
         let mut proof = tree.prove_absent(&[2u8; 32]).expect("missing");
         proof.query = [1u8; 32];
-        assert_eq!(proof.verify(&root), Err(AbsenceError::NotBounded));
+        assert_eq!(proof.matches_root(&root), Err(AbsenceError::NotBounded));
     }
 
     #[test]
@@ -2723,7 +2836,7 @@ mod tests {
         let mut proof = tree.prove_absent(&[2u8; 32]).expect("missing");
         proof.left.as_mut().unwrap().leaf.amount = 11;
         assert_eq!(
-            proof.verify(&root),
+            proof.matches_root(&root),
             Err(AbsenceError::Inclusion(SumProofError::HashMismatch))
         );
     }
@@ -2744,14 +2857,14 @@ mod tests {
         let mut below = tree.prove_absent(&[1u8; 32]).expect("below");
         below.right = Some(second.clone());
         assert_eq!(
-            below.verify(&root),
+            below.matches_root(&root),
             Err(AbsenceError::NotFirst { index: 1 })
         );
 
         let mut above = tree.prove_absent(&[9u8; 32]).expect("above");
         above.left = Some(first);
         assert_eq!(
-            above.verify(&root),
+            above.matches_root(&root),
             Err(AbsenceError::NotLast {
                 index: 0,
                 leaf_count: 2
@@ -2767,12 +2880,12 @@ mod tests {
         let mut proof = tree.prove_absent(&[2u8; 32]).expect("missing");
         proof.left = None;
         proof.right = None;
-        assert_eq!(proof.verify(&root), Err(AbsenceError::EmptyNeighbors));
+        assert_eq!(proof.matches_root(&root), Err(AbsenceError::EmptyNeighbors));
 
         let mut proof = tree.prove_absent(&[2u8; 32]).expect("missing");
         proof.left.as_mut().unwrap().proof.leaf_count = 4;
         assert_eq!(
-            proof.verify(&root),
+            proof.matches_root(&root),
             Err(AbsenceError::LeafCountMismatch { left: 4, right: 3 })
         );
     }
@@ -2787,13 +2900,16 @@ mod tests {
             let text = sum_absent_to_text(&proof);
             let parsed = parse_sum_absent_text(&text).expect("parse");
             assert_eq!(parsed, proof);
-            assert_eq!(parsed.verify(&root), Ok(()));
+            assert_eq!(parsed.matches_root(&root), Ok(()));
         }
         let noisy = format!(
             "# gap\n\n{}\n",
             sum_absent_to_text(&tree.prove_absent(&[2u8; 32]).unwrap())
         );
-        assert!(parse_sum_absent_text(&noisy).unwrap().verify(&root).is_ok());
+        assert!(parse_sum_absent_text(&noisy)
+            .unwrap()
+            .matches_root(&root)
+            .is_ok());
     }
 
     #[test]
@@ -2826,13 +2942,13 @@ mod tests {
         assert!(text.contains("1.index=0\n"));
         let parsed = parse_sum_multi_text(&text).unwrap();
         assert_eq!(parsed, multi);
-        assert_eq!(parsed.verify(&root), Ok(()));
+        assert_eq!(parsed.matches_root(&root), Ok(()));
 
         let empty_text = sum_multi_to_text(&SumMultiProof::default());
         assert_eq!(empty_text, "kind=multi\ncount=0\n");
         let empty = parse_sum_multi_text(&empty_text).unwrap();
         assert!(empty.is_empty());
-        assert_eq!(empty.verify(&root), Ok(()));
+        assert_eq!(empty.matches_root(&root), Ok(()));
 
         let noisy = format!("# batch\n\n{text}\n");
         assert_eq!(parse_sum_multi_text(&noisy).unwrap(), multi);
@@ -2847,7 +2963,7 @@ mod tests {
         let edited = text.replace("1.amount=2\n", "1.amount=3\n");
         let parsed = parse_sum_multi_text(&edited).unwrap();
         assert_eq!(parsed.items[1].leaf.amount, 3);
-        assert_eq!(parsed.verify(&root), Err(SumProofError::HashMismatch));
+        assert_eq!(parsed.matches_root(&root), Err(SumProofError::HashMismatch));
     }
 
     #[test]
@@ -2909,17 +3025,17 @@ mod tests {
             let ls = leaves(n);
             let tree = MerkleSumTree::from_leaves(ls.clone()).expect("fits");
             let root = tree.root_node().expect("non-empty");
-            let commitment = tree.committed_root().expect("non-empty");
-            assert_eq!(commitment, commit_sum_root(&root, u64::from(n)), "n={n}");
+            let commitment = tree.commitment().expect("non-empty");
+            assert_eq!(
+                commitment,
+                SumCommitment::from_root(&root, u64::from(n)),
+                "n={n}"
+            );
             for (i, l) in ls.iter().enumerate() {
                 let proof = tree.prove(i).expect("in range");
                 assert_eq!(proof.compute_root(l), Ok(root), "n={n} i={i}");
-                assert_eq!(proof.verify(l, &root), Ok(()), "n={n} i={i}");
-                assert_eq!(
-                    proof.verify_committed(l, commitment, usize::from(n)),
-                    Ok(()),
-                    "n={n} i={i}"
-                );
+                assert_eq!(proof.matches_root(l, &root), Ok(()), "n={n} i={i}");
+                assert_eq!(proof.verify(l, &commitment), Ok(()), "n={n} i={i}");
             }
             assert_eq!(tree.prove(ls.len()), None);
         }
@@ -3015,7 +3131,7 @@ mod tests {
         assert!(text.starts_with("kind=absent-multi\ncount=3\n"));
         let parsed = parse_sum_absent_multi_text(&text).expect("parse");
         assert_eq!(parsed, multi);
-        assert_eq!(parsed.verify(&tree.root_node().unwrap()), Ok(()));
+        assert_eq!(parsed.matches_root(&tree.root_node().unwrap()), Ok(()));
 
         let empty_text = sum_absent_multi_to_text(&SumAbsentMultiProof::default());
         assert_eq!(empty_text, "kind=absent-multi\ncount=0\n");
@@ -3079,33 +3195,32 @@ mod tests {
         let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8), leaf(5, 2)])
             .expect("sorted");
         let root = tree.root_node().expect("non-empty");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let multi = tree
             .prove_absent_many([[0u8; 32], [2u8; 32], [9u8; 32]])
             .expect("missing");
-        assert_eq!(multi.verify(&root), Ok(()));
-        assert_eq!(multi.verify_committed(commitment, 3), Ok(()));
-        assert!(multi.verify_committed(commitment, 4).is_err());
+        assert_eq!(multi.matches_root(&root), Ok(()));
+        assert_eq!(multi.verify(&commitment), Ok(()));
+        let mut wrong = commitment;
+        wrong.leaf_count = 4;
+        assert!(multi.verify(&wrong).is_err());
 
         let empty = SumAbsentMultiProof::default();
         assert!(empty.is_empty());
         assert_eq!(empty.leaf_count(), None);
-        assert_eq!(empty.verify(&root), Ok(()));
-        assert_eq!(empty.verify_committed(commitment, 3), Ok(()));
+        assert_eq!(empty.matches_root(&root), Ok(()));
+        assert_eq!(empty.verify(&commitment), Err(AbsenceError::EmptyProof));
     }
 
     #[test]
     fn a_tampered_absent_bundle_item_fails_verification() {
         let tree = MerkleSumTree::from_sorted_leaves([leaf(1, 40), leaf(3, 8)]).expect("sorted");
         let root = tree.root_node().expect("non-empty");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let mut multi = tree.prove_absent_many([[2u8; 32]]).expect("missing");
         multi.items[0].query = [4u8; 32];
-        assert_eq!(multi.verify(&root), Err(AbsenceError::NotBounded));
-        assert_eq!(
-            multi.verify_committed(commitment, 2),
-            Err(AbsenceError::NotBounded)
-        );
+        assert_eq!(multi.matches_root(&root), Err(AbsenceError::NotBounded));
+        assert_eq!(multi.verify(&commitment), Err(AbsenceError::NotBounded));
     }
 
     #[test]
@@ -3113,18 +3228,18 @@ mod tests {
         let ls = leaves(5);
         let tree = MerkleSumTree::from_leaves(ls.clone()).expect("fits");
         let root = tree.root_node().expect("non-empty");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let multi = tree.prove_many([4, 0, 2]).expect("in range");
         assert_eq!(multi.leaf_count(), Some(5));
-        assert_eq!(multi.verify(&root), Ok(()));
-        assert_eq!(multi.verify_committed(commitment, 5), Ok(()));
-        assert_eq!(tree.prove_all().verify(&root), Ok(()));
+        assert_eq!(multi.matches_root(&root), Ok(()));
+        assert_eq!(multi.verify(&commitment), Ok(()));
+        assert_eq!(tree.prove_all().matches_root(&root), Ok(()));
 
         let empty = SumMultiProof::default();
         assert!(empty.is_empty());
         assert_eq!(empty.leaf_count(), None);
-        assert_eq!(empty.verify(&root), Ok(()));
-        assert_eq!(empty.verify_committed(commitment, 5), Ok(()));
+        assert_eq!(empty.matches_root(&root), Ok(()));
+        assert_eq!(empty.verify(&commitment), Err(SumProofError::EmptyProof));
     }
 
     #[test]
@@ -3132,12 +3247,12 @@ mod tests {
         let ls = leaves(4);
         let tree = MerkleSumTree::from_leaves(ls.clone()).expect("fits");
         let root = tree.root_node().expect("non-empty");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let mut multi = tree.prove_many([0, 3]).expect("in range");
         multi.items[1].leaf.amount ^= 1;
-        assert_eq!(multi.verify(&root), Err(SumProofError::HashMismatch));
+        assert_eq!(multi.matches_root(&root), Err(SumProofError::HashMismatch));
         assert_eq!(
-            multi.verify_committed(commitment, 4),
+            multi.verify(&commitment),
             Err(SumProofError::CommitmentMismatch)
         );
 
@@ -3145,16 +3260,16 @@ mod tests {
         mixed.items[1].proof.leaf_count = 3;
         assert_eq!(mixed.leaf_count(), None);
         assert_eq!(
-            mixed.verify_committed(commitment, 4),
+            mixed.verify(&commitment),
             Err(SumProofError::CountMismatch {
                 claimed: 3,
                 expected: 4
             })
         );
+        let mut too_big = commitment;
+        too_big.leaf_count = 5;
         assert_eq!(
-            tree.prove_many([0, 1])
-                .unwrap()
-                .verify_committed(commitment, 5),
+            tree.prove_many([0, 1]).unwrap().verify(&too_big),
             Err(SumProofError::CountMismatch {
                 claimed: 4,
                 expected: 5
@@ -3163,9 +3278,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_tree_has_no_committed_root() {
+    fn empty_tree_has_no_commitment() {
         let empty = MerkleSumTree::from_leaves([]).expect("empty");
-        assert!(empty.committed_root().is_none());
+        assert!(empty.commitment().is_none());
         assert!(empty.root_node().is_none());
     }
 
@@ -3173,19 +3288,24 @@ mod tests {
     fn committed_verification_rejects_a_wrong_count() {
         let ls = leaves(4);
         let tree = MerkleSumTree::from_leaves(ls.clone()).expect("fits");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let proof = tree.prove(0).expect("in range");
+        let mut wrong = commitment;
+        wrong.leaf_count = 5;
         assert_eq!(
-            proof.verify_committed(&ls[0], commitment, 5),
+            proof.verify(&ls[0], &wrong),
             Err(SumProofError::CountMismatch {
                 claimed: 4,
                 expected: 5
             })
         );
         let other = MerkleSumTree::from_leaves(leaves(3)).expect("fits");
-        let foreign = other.committed_root().expect("non-empty");
+        let foreign = SumCommitment {
+            digest: other.commitment().expect("non-empty").digest,
+            leaf_count: 4,
+        };
         assert_eq!(
-            proof.verify_committed(&ls[0], foreign, 4),
+            proof.verify(&ls[0], &foreign),
             Err(SumProofError::CommitmentMismatch)
         );
         assert_eq!(
@@ -3200,7 +3320,7 @@ mod tests {
         let tree = MerkleSumTree::from_leaves([l]).expect("fits");
         let proof = tree.prove(0).expect("in range");
         assert!(proof.steps.is_empty());
-        assert_eq!(proof.verify(&l, &l.node()), Ok(()));
+        assert_eq!(proof.matches_root(&l, &l.node()), Ok(()));
     }
 
     #[test]
@@ -3230,7 +3350,10 @@ mod tests {
         let root = tree.root_node().expect("non-empty");
         let proof = tree.prove(1).expect("in range");
         let lie = SumLeaf::new(ls[1].account_id, ls[1].amount + 1);
-        assert_eq!(proof.verify(&lie, &root), Err(SumProofError::HashMismatch));
+        assert_eq!(
+            proof.matches_root(&lie, &root),
+            Err(SumProofError::HashMismatch)
+        );
     }
 
     #[test]
@@ -3241,7 +3364,7 @@ mod tests {
         let mut proof = tree.prove(0).expect("in range");
         proof.steps[1].sibling.sum -= 1;
         assert_eq!(
-            proof.verify(&ls[0], &root),
+            proof.matches_root(&ls[0], &root),
             Err(SumProofError::HashMismatch)
         );
     }
@@ -3254,7 +3377,7 @@ mod tests {
         let proof = tree.prove(3).expect("in range");
         let inflated = SumNode::new(root.hash, root.sum + 1);
         assert_eq!(
-            proof.verify(&ls[3], &inflated),
+            proof.matches_root(&ls[3], &inflated),
             Err(SumProofError::SumMismatch {
                 computed: root.sum,
                 expected: root.sum + 1
@@ -3271,14 +3394,14 @@ mod tests {
         let mut moved = tree.prove(0).expect("in range");
         moved.leaf_index = 1;
         assert_eq!(
-            moved.verify(&ls[0], &root),
+            moved.matches_root(&ls[0], &root),
             Err(SumProofError::WrongSide { step: 0 })
         );
 
         let mut resized = tree.prove(0).expect("in range");
         resized.leaf_count = 2;
         assert_eq!(
-            resized.verify(&ls[0], &root),
+            resized.matches_root(&ls[0], &root),
             Err(SumProofError::PathLength {
                 expected: 1,
                 actual: 2
@@ -3288,7 +3411,7 @@ mod tests {
         let mut out_of_range = tree.prove(0).expect("in range");
         out_of_range.leaf_index = 4;
         assert_eq!(
-            out_of_range.verify(&ls[0], &root),
+            out_of_range.matches_root(&ls[0], &root),
             Err(SumProofError::IndexOutOfRange {
                 index: 4,
                 leaf_count: 4
@@ -3308,7 +3431,7 @@ mod tests {
         };
         let root = SumNode::new([0u8; 32], 0);
         assert_eq!(
-            proof.verify(&leaf(1, 1), &root),
+            proof.matches_root(&leaf(1, 1), &root),
             Err(SumProofError::Overflow(SumOverflow {
                 left: 1,
                 right: u128::MAX
@@ -3381,7 +3504,7 @@ mod tests {
             let (parsed_leaf, parsed) = parse_sum_proof_text(&text).unwrap();
             assert_eq!(&parsed_leaf, l);
             assert_eq!(parsed, proof);
-            assert!(parsed.verify(&parsed_leaf, &root).is_ok());
+            assert!(parsed.matches_root(&parsed_leaf, &root).is_ok());
         }
     }
 
@@ -3414,7 +3537,10 @@ mod tests {
         let edited = text.replace("amount=30\n", "amount=31\n");
         let (l, proof) = parse_sum_proof_text(&edited).unwrap();
         assert_eq!(l.amount, 31);
-        assert_eq!(proof.verify(&l, &root), Err(SumProofError::HashMismatch));
+        assert_eq!(
+            proof.matches_root(&l, &root),
+            Err(SumProofError::HashMismatch)
+        );
     }
 
     #[test]

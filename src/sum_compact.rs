@@ -103,104 +103,52 @@ impl SumCompactMultiProof {
         true
     }
 
-    /// Verify every claimed leaf against the same published root.
+    /// Verify every claimed leaf against the same bare root.
     ///
-    /// An empty index list is treated as vacuously true for any root.
-    pub fn verify(&self, root: &SumNode) -> Result<(), SumProofError> {
-        if !self.structure_ok() {
-            return Err(SumProofError::CompactShape);
-        }
+    /// An empty index list matches any root. The proof brings its own
+    /// `leaf_count`, and a bare root cannot confirm it. Use [`Self::verify`]
+    /// against a [`SumCommitment`].
+    pub fn matches_root(&self, root: &SumNode) -> Result<(), SumProofError> {
         if self.indices.is_empty() {
-            return Ok(());
+            return if self.leaves.is_empty() {
+                Ok(())
+            } else {
+                Err(SumProofError::CompactShape)
+            };
         }
-
-        let mut known_idx = self.indices.clone();
-        let mut known_node: Vec<SumNode> = self.leaves.iter().map(SumLeaf::node).collect();
-        let mut sib_pos = 0usize;
-        let mut layer_len = self.leaf_count;
-
-        while layer_len > 1 {
-            let mut parents_idx = Vec::with_capacity(known_idx.len());
-            let mut parents_node = Vec::with_capacity(known_idx.len());
-            let mut i = 0;
-            while i < known_idx.len() {
-                let idx = known_idx[i];
-                if idx >= layer_len {
-                    return Err(SumProofError::CompactShape);
-                }
-                let node = known_node[i];
-                let next = known_idx.get(i + 1).copied();
-                let parent_node = match classify_sum_compact_sibling(idx, next, layer_len) {
-                    SumCompactKind::PromoteAlone => node,
-                    SumCompactKind::KnownPair => {
-                        let right = known_node[i + 1];
-                        i += 1;
-                        SumNode::parent(&node, &right)?
-                    }
-                    SumCompactKind::External => {
-                        let Some(&sibling) = self.siblings.get(sib_pos) else {
-                            return Err(SumProofError::MissingSibling);
-                        };
-                        sib_pos += 1;
-                        if idx % 2 == 1 {
-                            SumNode::parent(&sibling, &node)?
-                        } else {
-                            SumNode::parent(&node, &sibling)?
-                        }
-                    }
-                };
-                let parent = idx / 2;
-                if parents_idx.last().copied() == Some(parent) {
-                    return Err(SumProofError::CompactShape);
-                }
-                parents_idx.push(parent);
-                parents_node.push(parent_node);
-                i += 1;
-            }
-            known_idx = parents_idx;
-            known_node = parents_node;
-            layer_len = (layer_len + 1) / 2;
-        }
-
-        if sib_pos != self.siblings.len() {
-            return Err(SumProofError::ExtraSiblings);
-        }
-        if known_node.len() != 1 {
-            return Err(SumProofError::CompactShape);
-        }
-        if known_node[0].hash != root.hash {
+        let computed = self.rebuilt_root()?;
+        if computed.hash != root.hash {
             return Err(SumProofError::HashMismatch);
         }
-        if known_node[0].sum != root.sum {
+        if computed.sum != root.sum {
             return Err(SumProofError::SumMismatch {
-                computed: known_node[0].sum,
+                computed: computed.sum,
                 expected: root.sum,
             });
         }
         Ok(())
     }
 
-    /// Verify against a published [`commit_sum_root`] wrap for `leaf_count`
-    /// accounts.
-    pub fn verify_committed(
-        &self,
-        commitment: [u8; 32],
-        leaf_count: usize,
-    ) -> Result<(), SumProofError> {
+    /// Verify against a published [`SumCommitment`].
+    ///
+    /// An empty index list proves nothing, so it does not verify. A proof
+    /// that claims another leaf count fails even when the bare root would
+    /// still match.
+    pub fn verify(&self, commitment: &SumCommitment) -> Result<(), SumProofError> {
+        if self.is_empty() {
+            return Err(SumProofError::EmptyProof);
+        }
+        let Some(leaf_count) = commitment.leaves() else {
+            return Err(SumProofError::CommitmentMismatch);
+        };
         if self.leaf_count != leaf_count {
             return Err(SumProofError::CountMismatch {
                 claimed: self.leaf_count,
                 expected: leaf_count,
             });
         }
-        if self.indices.is_empty() {
-            return Ok(());
-        }
-        // Rebuild the bare root first so a bad path fails before the wrap.
-        // We need the reconstructed SumNode; verify() only checks it. Walk
-        // once more via a helper that returns the node.
         let root = self.rebuilt_root()?;
-        if commit_sum_root(&root, leaf_count as u64) != commitment {
+        if !commitment.opens_to(&root) {
             return Err(SumProofError::CommitmentMismatch);
         }
         Ok(())
@@ -259,7 +207,7 @@ impl SumCompactMultiProof {
             }
             known_idx = parents_idx;
             known_node = parents_node;
-            layer_len = (layer_len + 1) / 2;
+            layer_len = crate::tree::parent_len(layer_len);
         }
         if sib_pos != self.siblings.len() || known_node.len() != 1 {
             return Err(SumProofError::CompactShape);
@@ -286,7 +234,7 @@ impl MerkleSumTree {
     /// .expect("no overflow");
     /// let compact = tree.prove_compact([2, 0, 2]).expect("in range");
     /// assert_eq!(compact.indices(), &[0, 2]);
-    /// assert!(compact.verify(&tree.root_node().unwrap()).is_ok());
+    /// assert!(compact.matches_root(&tree.root_node().unwrap()).is_ok());
     /// ```
     pub fn prove_compact<I>(&self, indices: I) -> Option<SumCompactMultiProof>
     where
@@ -332,7 +280,7 @@ impl MerkleSumTree {
                 i += 1;
             }
             known = parents;
-            layer_len = (layer_len + 1) / 2;
+            layer_len = crate::tree::parent_len(layer_len);
         }
 
         Some(SumCompactMultiProof {

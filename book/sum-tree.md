@@ -113,15 +113,15 @@ let leaves = [
 let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
 let root = tree.root_node().expect("non-empty");
 let proof = tree.prove(2).expect("in range");
-assert!(proof.verify(&leaves[2], &root).is_ok());
+assert!(proof.matches_root(&leaves[2], &root).is_ok());
 # }
 ```
 
 The bare root hash does not pin the leaf count. `commit_sum_root` wraps
 `(hash, total, leaf_count)` under the `0x32` tag.
-`MerkleSumTree::committed_root` is that wrap, and `verify_committed`
-checks a proof against it, so a path that claims a different tree size
-fails closed.
+`MerkleSumTree::commitment` is that wrap, and `verify` checks a proof
+against it, so a path that claims a different tree size fails closed.
+`matches_root` is the weaker check against a bare `(hash, total)`.
 
 ```rust
 # #[cfg(feature = "merkle_sum")]
@@ -134,10 +134,12 @@ let leaves = [
     SumLeaf::new([3u8; 32], 8),
 ];
 let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
-let commitment = tree.committed_root().expect("non-empty");
+let commitment = tree.commitment().expect("non-empty");
 let proof = tree.prove(2).expect("in range");
-assert!(proof.verify_committed(&leaves[2], commitment, 3).is_ok());
-assert!(proof.verify_committed(&leaves[2], commitment, 4).is_err());
+assert!(proof.verify(&leaves[2], &commitment).is_ok());
+let mut wrong = commitment;
+wrong.leaf_count = 4;
+assert!(proof.verify(&leaves[2], &wrong).is_err());
 # }
 ```
 
@@ -171,7 +173,7 @@ let tree = MerkleSumTree::from_sorted_leaves([
 .expect("sorted");
 let root = tree.root_node().expect("non-empty");
 let proof = tree.prove_absent(&[2u8; 32]).expect("missing");
-assert!(proof.verify(&root).is_ok());
+assert!(proof.matches_root(&root).is_ok());
 assert!(tree.prove_absent(&[1u8; 32]).is_none());
 # }
 ```
@@ -251,9 +253,10 @@ total the exchange published, so a proof file cannot vouch for itself.
 
 `MerkleSumTree::prove_many(indices)` returns a `SumMultiProof`: one
 independent inclusion path per requested leaf, in caller order. Sibling
-hashes are not shared yet. `verify` and `verify_committed` check every
-item against the same published root (or count wrap). An empty bundle is
-vacuously true. `prove_accounts` looks ids up with `position` first.
+hashes are not shared yet. `verify` checks every item against the same
+published commitment. `matches_root` is the weaker check against a bare
+root. An empty bundle does not verify. `prove_accounts` looks ids up
+with `position` first.
 
 ```rust
 # #[cfg(feature = "merkle_sum")]
@@ -268,8 +271,8 @@ let leaves = [
 let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
 let root = tree.root_node().expect("non-empty");
 let multi = tree.prove_many([0, 2]).expect("in range");
-assert!(multi.verify(&root).is_ok());
-assert!(multi.verify_committed(tree.committed_root().unwrap(), 3).is_ok());
+assert!(multi.matches_root(&root).is_ok());
+assert!(multi.verify(&tree.commitment().unwrap()).is_ok());
 # }
 ```
 

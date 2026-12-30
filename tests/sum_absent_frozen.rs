@@ -88,7 +88,7 @@ fn prover_still_emits_the_mid_gap_text() {
 fn frozen_mid_gap_still_verifies() {
     let proof = parse_sum_absent_text(FROZEN_MID_TEXT).expect("parse");
     assert_eq!(proof.query, [2u8; 32]);
-    assert!(proof.verify(&frozen_root()).is_ok());
+    assert!(proof.matches_root(&frozen_root()).is_ok());
 }
 
 #[test]
@@ -96,10 +96,10 @@ fn frozen_mid_gap_rejects_the_wrong_total() {
     let proof = parse_sum_absent_text(FROZEN_MID_TEXT).expect("parse");
     let mut wrong = frozen_root();
     wrong.sum = FROZEN_SUM - 1;
-    assert!(proof.verify(&wrong).is_err());
+    assert!(proof.matches_root(&wrong).is_err());
     let mut wrong_hash = frozen_root();
     wrong_hash.hash[0] ^= 1;
-    assert!(proof.verify(&wrong_hash).is_err());
+    assert!(proof.matches_root(&wrong_hash).is_err());
 }
 
 #[test]
@@ -126,10 +126,10 @@ fn frozen_end_gaps_still_verify() {
     let above = parse_sum_absent_text(FROZEN_ABOVE_TEXT).expect("parse above");
     assert_eq!(below.query, [0u8; 32]);
     assert!(below.left.is_none());
-    assert!(below.verify(&root).is_ok());
+    assert!(below.matches_root(&root).is_ok());
     assert_eq!(above.query, [9u8; 32]);
     assert!(above.right.is_none());
-    assert!(above.verify(&root).is_ok());
+    assert!(above.matches_root(&root).is_ok());
 }
 
 #[test]
@@ -140,5 +140,5 @@ fn rewriting_the_query_onto_a_neighbour_fails() {
         1,
     );
     let proof = parse_sum_absent_text(&rewritten).expect("still parses");
-    assert!(proof.verify(&frozen_root()).is_err());
+    assert!(proof.matches_root(&frozen_root()).is_err());
 }

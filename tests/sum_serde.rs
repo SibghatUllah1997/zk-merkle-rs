@@ -49,7 +49,7 @@ fn sum_proof_json_roundtrip_still_verifies() {
     let proof = tree.prove(2).unwrap();
     let back: SumInclusionProof = roundtrip(&proof);
     assert_eq!(back, proof);
-    assert!(back.verify(&leaves[2], &root).is_ok());
+    assert!(back.matches_root(&leaves[2], &root).is_ok());
     assert_eq!(roundtrip(&root), root);
 }
 
@@ -73,7 +73,7 @@ fn sum_multiproof_json_roundtrip_still_verifies() {
     let multi = tree.prove_many([0, 2]).unwrap();
     let back: SumMultiProof = roundtrip(&multi);
     assert_eq!(back, multi);
-    assert!(back.verify(&root).is_ok());
+    assert!(back.matches_root(&root).is_ok());
     assert_eq!(back.indices(), vec![0, 2]);
 }
 
@@ -85,5 +85,5 @@ fn absence_proof_json_roundtrip_still_verifies() {
     let proof = tree.prove_absent(&[2u8; 32]).unwrap();
     let back: SumAbsenceProof = roundtrip(&proof);
     assert_eq!(back, proof);
-    assert!(back.verify(&root).is_ok());
+    assert!(back.matches_root(&root).is_ok());
 }

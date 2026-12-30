@@ -151,9 +151,9 @@ pub use sum::{
     sum_diff_largest_churn, sum_diff_largest_flows, sum_diff_summary, sum_diff_to_text,
     sum_multi_to_text, sum_proof_to_text, AbsenceError, AccountId, MerkleSumTree,
     SumAbsenceNeighbor, SumAbsenceProof, SumAbsentMultiProof, SumAmountChange, SumBuildError,
-    SumChangeDirection, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError, SumDiff,
-    SumDiffError, SumDiffLimits, SumDiffViolation, SumInclusionProof, SumLeaf, SumMultiItem,
-    SumMultiProof, SumNetChange, SumNode, SumOverflow, SumProofError, SumProofStep,
+    SumChangeDirection, SumCommitment, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError,
+    SumDiff, SumDiffError, SumDiffLimits, SumDiffViolation, SumInclusionProof, SumLeaf,
+    SumMultiItem, SumMultiProof, SumNetChange, SumNode, SumOverflow, SumProofError, SumProofStep,
     SumProofTextError,
 };
 pub use tree::{LeafInfo, MerkleRoot, MerkleTree};

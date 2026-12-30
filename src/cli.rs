@@ -1501,12 +1501,12 @@ fn run_sum_build(path: &str) -> Result<String, CliError> {
         let leaves = parse_sum_csv(&text).map_err(CliError::SumCsv)?;
         let tree = MerkleSumTree::from_leaves(leaves).map_err(CliError::SumOverflow)?;
         let (hash, total) = tree.root().expect("parse_sum_csv rejects empty input");
-        let committed = tree.committed_root().expect("non-empty");
+        let committed = tree.commitment().expect("non-empty");
         Ok(format!(
             "root={}\nsum={total}\ncount={}\ncommitted={}\n",
             to_hex32(&hash),
             tree.len(),
-            to_hex32(&committed)
+            to_hex32(&committed.digest)
         ))
     }
 }
@@ -1555,19 +1555,19 @@ fn run_sum_verify(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_proof_text, SumNode};
+        use crate::sum::{parse_sum_proof_text, SumCommitment, SumNode};
 
         let (leaf, proof) =
             parse_sum_proof_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
+            let commitment = SumCommitment::from_root(&published, count as u64);
             proof
-                .verify_committed(&leaf, commitment, count)
+                .verify(&leaf, &commitment)
                 .map_err(CliError::SumProof)?;
         } else {
             proof
-                .verify(&leaf, &published)
+                .matches_root(&leaf, &published)
                 .map_err(CliError::SumProof)?;
         }
         Ok(format!(
@@ -1613,17 +1613,15 @@ fn run_sum_verify_absent(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_absent_text, SumNode};
+        use crate::sum::{parse_sum_absent_text, SumCommitment, SumNode};
 
         let proof = parse_sum_absent_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
-            proof
-                .verify_committed(commitment, count)
-                .map_err(CliError::Absence)?;
+            let commitment = SumCommitment::from_root(&published, count as u64);
+            proof.verify(&commitment).map_err(CliError::Absence)?;
         } else {
-            proof.verify(&published).map_err(CliError::Absence)?;
+            proof.matches_root(&published).map_err(CliError::Absence)?;
         }
         Ok(format!(
             "ok\naccount={}\nabsent\n",
@@ -1669,17 +1667,15 @@ fn run_sum_verify_many(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_multi_text, SumNode};
+        use crate::sum::{parse_sum_multi_text, SumCommitment, SumNode};
 
         let proof = parse_sum_multi_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
-            proof
-                .verify_committed(commitment, count)
-                .map_err(CliError::SumProof)?;
+            let commitment = SumCommitment::from_root(&published, count as u64);
+            proof.verify(&commitment).map_err(CliError::SumProof)?;
         } else {
-            proof.verify(&published).map_err(CliError::SumProof)?;
+            proof.matches_root(&published).map_err(CliError::SumProof)?;
         }
         let mut out = format!("ok\ncount={}\n", proof.len());
         for item in &proof.items {
@@ -1841,17 +1837,15 @@ fn run_sum_verify_compact(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_compact_text, SumNode};
+        use crate::sum::{parse_sum_compact_text, SumCommitment, SumNode};
 
         let proof = parse_sum_compact_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
-            proof
-                .verify_committed(commitment, count)
-                .map_err(CliError::SumProof)?;
+            let commitment = SumCommitment::from_root(&published, count as u64);
+            proof.verify(&commitment).map_err(CliError::SumProof)?;
         } else {
-            proof.verify(&published).map_err(CliError::SumProof)?;
+            proof.matches_root(&published).map_err(CliError::SumProof)?;
         }
         let mut out = format!(
             "ok\ncount={}\nsiblings={}\n",
@@ -1911,18 +1905,16 @@ fn run_sum_verify_absent_many(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_absent_multi_text, SumNode};
+        use crate::sum::{parse_sum_absent_multi_text, SumCommitment, SumNode};
 
         let proof =
             parse_sum_absent_multi_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
-            proof
-                .verify_committed(commitment, count)
-                .map_err(CliError::Absence)?;
+            let commitment = SumCommitment::from_root(&published, count as u64);
+            proof.verify(&commitment).map_err(CliError::Absence)?;
         } else {
-            proof.verify(&published).map_err(CliError::Absence)?;
+            proof.matches_root(&published).map_err(CliError::Absence)?;
         }
         let mut out = format!("ok\ncount={}\n", proof.len());
         for item in &proof.items {
@@ -1976,18 +1968,16 @@ fn run_sum_verify_absent_compact(
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{commit_sum_root, parse_sum_compact_absent_text, SumNode};
+        use crate::sum::{parse_sum_compact_absent_text, SumCommitment, SumNode};
 
         let proof =
             parse_sum_compact_absent_text(&read_file(path)?).map_err(CliError::SumProofText)?;
         let published = SumNode::new(root, sum);
         if let Some(count) = count {
-            let commitment = commit_sum_root(&published, count as u64);
-            proof
-                .verify_committed(commitment, count)
-                .map_err(CliError::Absence)?;
+            let commitment = SumCommitment::from_root(&published, count as u64);
+            proof.verify(&commitment).map_err(CliError::Absence)?;
         } else {
-            proof.verify(&published).map_err(CliError::Absence)?;
+            proof.matches_root(&published).map_err(CliError::Absence)?;
         }
         let mut out = format!(
             "ok\ncount={}\nneighbors={}\nsiblings={}\n",
@@ -3833,13 +3823,13 @@ mod tests {
             ])
             .unwrap();
             let (hash, total) = tree.root().unwrap();
-            let committed = tree.committed_root().unwrap();
+            let committed = tree.commitment().unwrap();
             assert_eq!(
                 out,
                 format!(
                     "root={}\nsum={total}\ncount=2\ncommitted={}\n",
                     to_hex32(&hash),
-                    to_hex32(&committed)
+                    to_hex32(&committed.digest)
                 )
             );
             assert_eq!(total, 42);

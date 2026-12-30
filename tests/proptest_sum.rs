@@ -162,10 +162,10 @@ proptest! {
         let root = tree.root_node().expect("non-empty");
         let i = which.index(leaves.len());
         let proof = tree.prove(i).expect("in range");
-        prop_assert_eq!(proof.verify(&leaves[i], &root), Ok(()));
+        prop_assert_eq!(proof.matches_root(&leaves[i], &root), Ok(()));
 
         let lie = SumLeaf::new(leaves[i].account_id, leaves[i].amount ^ 1);
-        prop_assert_eq!(proof.verify(&lie, &root), Err(SumProofError::HashMismatch));
+        prop_assert_eq!(proof.matches_root(&lie, &root), Err(SumProofError::HashMismatch));
         prop_assert_ne!(lie.hash(), leaves[i].hash());
     }
 
@@ -175,13 +175,15 @@ proptest! {
         which in any::<prop::sample::Index>(),
     ) {
         let tree = MerkleSumTree::from_leaves(leaves.clone()).expect("small amounts fit");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let n = leaves.len();
         let i = which.index(n);
         let proof = tree.prove(i).expect("in range");
-        prop_assert_eq!(proof.verify_committed(&leaves[i], commitment, n), Ok(()));
+        prop_assert_eq!(proof.verify(&leaves[i], &commitment), Ok(()));
+        let mut wrong = commitment;
+        wrong.leaf_count = (n as u64) + 1;
         prop_assert_eq!(
-            proof.verify_committed(&leaves[i], commitment, n + 1),
+            proof.verify(&leaves[i], &wrong),
             Err(SumProofError::CountMismatch {
                 claimed: n,
                 expected: n + 1
@@ -189,7 +191,7 @@ proptest! {
         );
         let lie = SumLeaf::new(leaves[i].account_id, leaves[i].amount ^ 1);
         prop_assert_eq!(
-            proof.verify_committed(&lie, commitment, n),
+            proof.verify(&lie, &commitment),
             Err(SumProofError::CommitmentMismatch)
         );
     }
@@ -208,7 +210,7 @@ proptest! {
         let j = step.index(proof.steps.len());
         proof.steps[j].sibling.sum ^= 1;
         prop_assert_eq!(
-            proof.verify(&leaves[i], &root),
+            proof.matches_root(&leaves[i], &root),
             Err(SumProofError::HashMismatch)
         );
     }
@@ -303,21 +305,23 @@ proptest! {
         } else {
             let proof = tree.prove_absent(&query).expect("missing");
             prop_assert_eq!(proof.query, query);
-            prop_assert_eq!(proof.verify(&root), Ok(()));
+            prop_assert_eq!(proof.matches_root(&root), Ok(()));
             if let Some(left) = &proof.left {
                 prop_assert!(left.leaf.account_id < query);
-                prop_assert_eq!(left.proof.verify(&left.leaf, &root), Ok(()));
+                prop_assert_eq!(left.proof.matches_root(&left.leaf, &root), Ok(()));
             }
             if let Some(right) = &proof.right {
                 prop_assert!(query < right.leaf.account_id);
-                prop_assert_eq!(right.proof.verify(&right.leaf, &root), Ok(()));
+                prop_assert_eq!(right.proof.matches_root(&right.leaf, &root), Ok(()));
             }
             prop_assert!(proof.left.is_some() || proof.right.is_some());
-            let commitment = tree.committed_root().expect("non-empty");
+            let commitment = tree.commitment().expect("non-empty");
             let n = leaves.len();
-            prop_assert_eq!(proof.verify_committed(commitment, n), Ok(()));
+            prop_assert_eq!(proof.verify(&commitment), Ok(()));
+            let mut wrong = commitment;
+            wrong.leaf_count = (n as u64) + 1;
             prop_assert_eq!(
-                proof.verify_committed(commitment, n + 1),
+                proof.verify(&wrong),
                 Err(AbsenceError::Inclusion(SumProofError::CountMismatch {
                     claimed: n,
                     expected: n + 1
@@ -342,7 +346,7 @@ proptest! {
             .expect("a neighbour")
             .leaf
             .account_id;
-        prop_assert_eq!(proof.verify(&root), Err(AbsenceError::NotBounded));
+        prop_assert_eq!(proof.matches_root(&root), Err(AbsenceError::NotBounded));
     }
 
     #[test]
@@ -360,7 +364,7 @@ proptest! {
             right.leaf.amount ^= 1;
         }
         prop_assert_eq!(
-            proof.verify(&root),
+            proof.matches_root(&root),
             Err(AbsenceError::Inclusion(SumProofError::HashMismatch))
         );
     }
@@ -372,22 +376,26 @@ proptest! {
     ) {
         let tree = MerkleSumTree::from_leaves(leaves.clone()).expect("small amounts fit");
         let root = tree.root_node().expect("non-empty");
-        let commitment = tree.committed_root().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         let n = leaves.len();
         let indices: Vec<usize> = picks.iter().map(|pick| pick.index(n)).collect();
         let multi = tree.prove_many(indices.iter().copied()).expect("in range");
         prop_assert_eq!(multi.indices(), indices.clone());
-        prop_assert_eq!(multi.verify(&root), Ok(()));
-        prop_assert_eq!(multi.verify_committed(commitment, n), Ok(()));
+        prop_assert_eq!(multi.matches_root(&root), Ok(()));
+        if indices.is_empty() {
+            prop_assert_eq!(multi.verify(&commitment), Err(SumProofError::EmptyProof));
+        } else {
+            prop_assert_eq!(multi.verify(&commitment), Ok(()));
+        }
         for (item, &index) in multi.items.iter().zip(indices.iter()) {
             prop_assert_eq!(item.leaf, leaves[index]);
-            prop_assert_eq!(item.proof.verify(&item.leaf, &root), Ok(()));
+            prop_assert_eq!(item.proof.matches_root(&item.leaf, &root), Ok(()));
         }
         if !indices.is_empty() {
             prop_assert_eq!(multi.leaf_count(), Some(n));
             let mut lie = multi.clone();
             lie.items[0].leaf.amount ^= 1;
-            prop_assert_eq!(lie.verify(&root), Err(SumProofError::HashMismatch));
+            prop_assert_eq!(lie.matches_root(&root), Err(SumProofError::HashMismatch));
         }
     }
 
@@ -404,7 +412,7 @@ proptest! {
             proof: tree.prove(2).expect("in range"),
         });
         prop_assert_eq!(
-            proof.verify(&root),
+            proof.matches_root(&root),
             Err(AbsenceError::NotAdjacent { left: 0, right: 2 })
         );
     }
@@ -425,16 +433,20 @@ proptest! {
         } else {
             let compact = compact.expect("every query is missing");
             prop_assert_eq!(&compact.queries, &queries);
-            prop_assert_eq!(compact.verify(&root), Ok(()));
-            let commitment = tree.committed_root().expect("non-empty");
+            prop_assert_eq!(compact.matches_root(&root), Ok(()));
+            let commitment = tree.commitment().expect("non-empty");
             let n = leaves.len();
-            prop_assert_eq!(compact.verify_committed(commitment, n), Ok(()));
-            if !queries.is_empty() {
-                prop_assert!(compact.verify_committed(commitment, n + 1).is_err());
+            if queries.is_empty() {
+                prop_assert_eq!(compact.verify(&commitment), Err(AbsenceError::EmptyProof));
+            } else {
+                prop_assert_eq!(compact.verify(&commitment), Ok(()));
+                let mut wrong = commitment;
+                wrong.leaf_count = (n as u64) + 1;
+                prop_assert!(compact.verify(&wrong).is_err());
                 let naive = tree
                     .prove_absent_many(queries.iter().copied())
                     .expect("missing");
-                prop_assert_eq!(naive.verify(&root), Ok(()));
+                prop_assert_eq!(naive.matches_root(&root), Ok(()));
             }
         }
     }
@@ -449,6 +461,6 @@ proptest! {
         let root = tree.root_node().expect("non-empty");
         let mut proof = tree.prove_absent_compact([query]).expect("missing");
         proof.compact.leaves[0].amount += 1;
-        prop_assert!(proof.verify(&root).is_err());
+        prop_assert!(proof.matches_root(&root).is_err());
     }
 }
