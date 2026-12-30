@@ -5,7 +5,7 @@ feature exposes `wasm-bindgen` functions so a static page can do the
 check client side, with nothing sent back to the exchange.
 
 ```js
-const v = verifySumProof(proofText, publishedRootHex, publishedTotal);
+const v = verifySumProof(proofText, publishedCommitment);
 if (v.ok) {
   show(`account ${v.account} with ${v.amount} is included`);
 } else {
@@ -13,19 +13,20 @@ if (v.ok) {
 }
 v.free();
 
-const missing = verifySumAbsent(absentText, publishedRootHex, publishedTotal);
+const missing = verifySumAbsent(absentText, publishedCommitment);
 if (missing.ok) {
   show(`account ${missing.account} is not in this tree`);
 }
 missing.free();
 ```
 
-- `verifySumProof(proofText, rootHex, totalSum)` takes the text printed by
-  `merkle sum-prove`, plus the root hash and total the exchange published.
-- `verifySumAbsent(proofText, rootHex, totalSum)` takes the text printed by
+- `verifySumProof(proofText, commitment)` takes the text printed by
+  `merkle sum-prove`, plus the `n:hex` wrap `sum-build` printed.
+- `verifySumAbsent(proofText, commitment)` takes the text printed by
   `merkle sum-absent` and checks that the query sits in a gap of that tree.
-- `verifyInclusionProof(leaf, steps, rootHex)` checks a plain-tree proof in
-  the CLI's `R:<hex>,L:<hex>` path format.
+- `verifyInclusionProof(leaf, steps, commitment, index)` checks a plain-tree
+  proof in the CLI's `R:<hex>,L:<hex>` path format against the wrap `prove`
+  printed, at the claimed index.
 - `verifyRangeProof(amount, proofHex)` (needs `zk-range`) checks a Halo 2
   transcript that a public amount fits in 64 bits.
 
@@ -53,7 +54,7 @@ wasm-bindgen --target web --out-dir pkg \
 
 - Inputs are strings. Balances are `u128`, which a JavaScript number cannot
   hold exactly, and hex/decimal text survives copy and paste.
-- The root and total are always arguments, never read from the proof file,
+- The commitment is always an argument, never read from the proof file,
   so a forged file cannot vouch for itself.
 - A failed sum-tree check still reports the account and amount it parsed, so
   the page can say which balance did not match.

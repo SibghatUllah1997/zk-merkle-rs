@@ -10,8 +10,9 @@ auditor, and the user.
 
 With `merkle sum-verify` or the wasm helper:
 
-- their `(account_id, amount)` leaf hashes under the published root
+- their `(account_id, amount)` leaf hashes under the published wrap
 - sibling sums along that path add up to the published total
+- the published wrap pins the leaf count, so a proof for a different-sized tree fails
 - optionally, `0 <= amount < 2^64` if a Halo 2 range proof is attached
 
 They do **not** check that every liability is in the tree, that the

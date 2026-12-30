@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-30
+
+- **Breaking:** Sum-tree `verify` now takes a `SumCommitment`, the wrap of hash, total and leaf count, from `MerkleSumTree::commitment()`. It checks the published wrap for single, naive and compact proofs. The check against a bare `(hash, total)` is `matches_root`. An empty bundle no longer verifies, and a compact proof that claims `usize::MAX` leaves is rejected.
+- `SumCommitment` prints as `<leaf count>:<hex>` and parses back. `sum-build` prints it, and `sum-verify --commitment <n:hex>` checks it. `--root --sum` still works and says that it only checked the path.
+- The browser verifier takes the same wrap: `verifySumProof` and `verifySumAbsent` take `n:hex`, and `verifyInclusionProof` takes a commitment and an index.
+
 ## 2026-12-29
 
 - **Breaking:** `verify` now takes a `TreeCommitment`, the root together with its leaf count, from `MerkleTree::commitment()`. It checks index, path length and sides for single, naive and compact proofs. Before, only `verify_committed` on a single proof did, and everything else accepted a proof for the repeated last leaf of an odd tree. `verify_inclusion` takes the leaf index too.

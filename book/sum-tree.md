@@ -181,9 +181,9 @@ assert!(tree.prove_absent(&[1u8; 32]).is_none());
 `merkle sum-absent <file> --account <hex>` prints that proof as
 `key=value` lines (`kind=absent`, the query, then `left.*` / `right.*`
 neighbour fields). `sum-verify-absent` checks it against the published
-root and total, and `--count` checks neighbour paths against
-`commit_sum_root`. The CSV must already be strictly sorted. The `wasm`
-feature exposes the same check as `verifySumAbsent`.
+commitment, or against `--root --sum` for the path only. The CSV must
+already be strictly sorted. The `wasm` feature exposes the same check as
+`verifySumAbsent`.
 
 To prove several ids missing at once, `prove_absent_compact` collects the
 neighbour leaf of every gap into one `SumCompactMultiProof`, so siblings that
@@ -217,12 +217,12 @@ prints:
 root=<64 hex>
 sum=<total>
 count=<leaves>
-committed=<64 hex>
+commitment=<leaves>:<64 hex>
 ```
 
-`sum` is the sum of the CSV amounts. `committed` is `commit_sum_root` of
-that root and `count`. Odd layers still promote the last node, so the last
-amount is not counted twice.
+`sum` is the sum of the CSV amounts. `commitment` is `commit_sum_root` of
+that root and `count`, printed as `n:hex`. Odd layers still promote the last
+node, so the last amount is not counted twice.
 
 ## Exporting and checking one account's proof
 
@@ -241,12 +241,14 @@ There is one `step=` line per level, from the leaf up. `sum_proof_to_text`
 and `parse_sum_proof_text` write and read the same format from the library,
 so it works without `serde`.
 
-`merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]`
-checks it. It prints `ok` with the account and amount, or exits with code 1
-and says whether the hash, the total, or the leaf count did not match.
-`--count` binds the rebuilt root with `commit_sum_root`.
+`merkle sum-verify <proof-file> --commitment <n:hex>` checks it against the
+wrap `sum-build` printed. `--root --sum` still works and only checks that
+the path leads to that pair; `--count` binds the wrap the same way as
+`--commitment`. It prints `ok` with the account and amount, or exits with
+code 1 and says whether the hash, the total, or the leaf count did not match.
 
-The proof file does not carry the root. The user should pass the root and
+The proof file does not carry the root. The user should pass the commitment,
+or the root and
 total the exchange published, so a proof file cannot vouch for itself.
 
 ## Several accounts at once

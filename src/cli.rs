@@ -20,6 +20,21 @@ pub enum VerifyAgainst {
     Root([u8; 32]),
 }
 
+/// What a `sum-verify*` command checks a proof against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SumAgainst {
+    /// The proof must rebuild this published wrap of `(hash, total, count)`.
+    Commitment { digest: [u8; 32], leaf_count: u64 },
+    /// The path must lead to this `(hash, total)`.
+    ///
+    /// When `count` is set, that wrap is bound the same way as [`Self::Commitment`].
+    Root {
+        hash: [u8; 32],
+        sum: u128,
+        count: Option<usize>,
+    },
+}
+
 /// Parsed invocation of the demo CLI.
 ///
 /// `SumDiff` holds many optional limits. The enum is built once per process.
@@ -78,78 +93,60 @@ pub enum Command {
         path: String,
         account: [u8; 32],
     },
-    /// Check an exported sum-tree proof against a published root and total.
+    /// Check an exported sum-tree proof against a published commitment.
     SumVerify {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind the rebuilt root to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Export a non-inclusion proof for an account missing from a sorted CSV.
     SumAbsent {
         path: String,
         account: [u8; 32],
     },
-    /// Check an exported absence proof against a published root and total.
+    /// Check an exported absence proof against a published commitment.
     SumVerifyAbsent {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind neighbour proofs to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Export independent inclusion proofs for several accounts.
     SumProveMany {
         path: String,
         accounts: Vec<[u8; 32]>,
     },
-    /// Check an exported multi-account proof against a published root and total.
+    /// Check an exported multi-account proof against a published commitment.
     SumVerifyMany {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind every path to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Export independent absence proofs for several missing accounts.
     SumAbsentMany {
         path: String,
         accounts: Vec<[u8; 32]>,
     },
-    /// Check an exported absence bundle against a published root and total.
+    /// Check an exported absence bundle against a published commitment.
     SumVerifyAbsentMany {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind neighbour paths to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Export a compact inclusion proof that stores shared siblings once.
     SumProveCompact {
         path: String,
         accounts: Vec<[u8; 32]>,
     },
-    /// Check an exported compact proof against a published root and total.
+    /// Check an exported compact proof against a published commitment.
     SumVerifyCompact {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind the rebuilt root to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Export one compact absence proof for several missing ids.
     SumAbsentCompact {
         path: String,
         accounts: Vec<[u8; 32]>,
     },
-    /// Check an exported compact absence proof against a published root and total.
+    /// Check an exported compact absence proof against a published commitment.
     SumVerifyAbsentCompact {
         path: String,
-        root: [u8; 32],
-        sum: u128,
-        /// When set, also bind neighbour paths to this leaf count.
-        count: Option<usize>,
+        against: SumAgainst,
     },
     /// Compare a published root and total with a liabilities snapshot CSV.
     Solvency {
@@ -310,16 +307,22 @@ pub fn usage() -> &'static str {
         "    merkle sum-build <csv-file>\n",
         "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--max-increase <amount>] [--max-decrease <amount>] [--max-increased <n>] [--max-decreased <n>] [--max-changed <n>] [--max-turnover <amount>] [--max-churn <amount>] [--max-volume <amount>] [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
+        "    merkle sum-verify <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent <csv-file> --account <hex>\n",
+        "    merkle sum-verify-absent <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-absent <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-prove-many <csv-file> --account <hex> [--account <hex>]...\n",
+        "    merkle sum-verify-many <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-many <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent-many <csv-file> --account <hex> [--account <hex>]...\n",
+        "    merkle sum-verify-absent-many <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-absent-many <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-prove-compact <csv-file> --account <hex> [--account <hex>]...\n",
+        "    merkle sum-verify-compact <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-compact <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle sum-absent-compact <csv-file> --account <hex> [--account <hex>]...\n",
+        "    merkle sum-verify-absent-compact <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-absent-compact <proof-file> --root <hex> --sum <total> [--count <n>]\n",
         "    merkle solvency <csv-file> --root <hex> --sum <total> [--reserves <amount>]\n",
         "    merkle help\n\n",
@@ -335,8 +338,9 @@ pub fn usage() -> &'static str {
         "sum-diff --churn adds a line with how much value appeared or disappeared with new and dropped accounts.\n",
         "sum-diff --largest-churn adds a line naming the new and dropped accounts with the biggest balances.\n",
         "sum-diff --largest-flows adds a line naming the changed accounts with the biggest rise and the biggest fall.\n",
-        "sum-prove prints a proof file for one account; sum-verify checks it against the published root and sum.\n",
-        "sum-build also prints count and committed, a wrap of (hash, total, leaf count). Pass --count to check it.\n",
+        "sum-prove prints a proof file for one account; sum-verify checks it against the published commitment.\n",
+        "sum-build also prints count and commitment (leaf count and wrap of hash, total, count). Pass --commitment to check it.\n",
+        "sum-verify --root --sum only checks that the path leads to that pair, so it cannot bind the leaf count.\n",
         "sum-absent prints a non-inclusion proof for a missing id in a strictly sorted CSV; sum-verify-absent checks it.\n",
         "sum-prove-many prints independent proofs for several accounts; sum-verify-many checks that bundle against one root.\n",
         "sum-absent-many prints independent absence proofs for several missing ids; sum-verify-absent-many checks that bundle against one root.\n",
@@ -873,33 +877,56 @@ where
     Ok(Command::SumProve { path, account })
 }
 
+const SUM_VERIFY_FLAGS: &[&str] = &["--root", "--sum", "--count", "--commitment"];
+
+fn parse_sum_against(values: &[Option<String>]) -> Result<SumAgainst, CliError> {
+    let root = values[0].as_deref();
+    let sum = values[1].as_deref();
+    let count = values[2].as_deref();
+    let commitment = values[3].as_deref();
+    match (root, sum, count, commitment) {
+        (None, None, None, Some(text)) => {
+            let parsed = parse_commitment(text)?;
+            Ok(SumAgainst::Commitment {
+                digest: parsed.digest,
+                leaf_count: parsed.leaf_count,
+            })
+        }
+        (_, _, _, Some(_)) => Err(CliError::Usage(String::from(
+            "pass either --commitment or --root/--sum, not both",
+        ))),
+        (Some(root), Some(raw_sum), count, None) => Ok(SumAgainst::Root {
+            hash: parse_root(root)?,
+            sum: parse_amount(raw_sum)?,
+            count: count.map(parse_count).transpose()?,
+        }),
+        (None, Some(_), _, None) => Err(CliError::MissingValue("--root")),
+        (Some(_), None, _, None) => Err(CliError::MissingValue("--sum")),
+        (None, None, _, None) => Err(CliError::MissingValue("--commitment")),
+    }
+}
+
+fn parse_sum_verify_command<I, S, F>(args: I, command: &str, build: F) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+    F: FnOnce(String, SumAgainst) -> Command,
+{
+    let (path, values) = match parse_file_and_flags(args, command, SUM_VERIFY_FLAGS)? {
+        None => return Ok(Command::Help),
+        Some(parsed) => parsed,
+    };
+    Ok(build(path, parse_sum_against(&values)?))
+}
+
 fn parse_sum_verify<I, S>(args: I) -> Result<Command, CliError>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) =
-        match parse_file_and_flags(args, "sum-verify", &["--root", "--sum", "--count"])? {
-            None => return Ok(Command::Help),
-            Some(parsed) => parsed,
-        };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let raw_sum = values[1]
-        .as_deref()
-        .ok_or(CliError::MissingValue("--sum"))?;
-    let sum = raw_sum
-        .parse::<u128>()
-        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerify {
+    parse_sum_verify_command(args, "sum-verify", |path, against| Command::SumVerify {
         path,
-        root,
-        sum,
-        count,
+        against,
     })
 }
 
@@ -924,28 +951,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) =
-        match parse_file_and_flags(args, "sum-verify-absent", &["--root", "--sum", "--count"])? {
-            None => return Ok(Command::Help),
-            Some(parsed) => parsed,
-        };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let raw_sum = values[1]
-        .as_deref()
-        .ok_or(CliError::MissingValue("--sum"))?;
-    let sum = raw_sum
-        .parse::<u128>()
-        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerifyAbsent {
-        path,
-        root,
-        sum,
-        count,
+    parse_sum_verify_command(args, "sum-verify-absent", |path, against| {
+        Command::SumVerifyAbsent { path, against }
     })
 }
 
@@ -998,28 +1005,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) =
-        match parse_file_and_flags(args, "sum-verify-many", &["--root", "--sum", "--count"])? {
-            None => return Ok(Command::Help),
-            Some(parsed) => parsed,
-        };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let raw_sum = values[1]
-        .as_deref()
-        .ok_or(CliError::MissingValue("--sum"))?;
-    let sum = raw_sum
-        .parse::<u128>()
-        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerifyMany {
-        path,
-        root,
-        sum,
-        count,
+    parse_sum_verify_command(args, "sum-verify-many", |path, against| {
+        Command::SumVerifyMany { path, against }
     })
 }
 
@@ -1072,28 +1059,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) =
-        match parse_file_and_flags(args, "sum-verify-compact", &["--root", "--sum", "--count"])? {
-            None => return Ok(Command::Help),
-            Some(parsed) => parsed,
-        };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let raw_sum = values[1]
-        .as_deref()
-        .ok_or(CliError::MissingValue("--sum"))?;
-    let sum = raw_sum
-        .parse::<u128>()
-        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerifyCompact {
-        path,
-        root,
-        sum,
-        count,
+    parse_sum_verify_command(args, "sum-verify-compact", |path, against| {
+        Command::SumVerifyCompact { path, against }
     })
 }
 
@@ -1146,31 +1113,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) = match parse_file_and_flags(
-        args,
-        "sum-verify-absent-many",
-        &["--root", "--sum", "--count"],
-    )? {
-        None => return Ok(Command::Help),
-        Some(parsed) => parsed,
-    };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let raw_sum = values[1]
-        .as_deref()
-        .ok_or(CliError::MissingValue("--sum"))?;
-    let sum = raw_sum
-        .parse::<u128>()
-        .map_err(|_| CliError::InvalidSum(String::from(raw_sum)))?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerifyAbsentMany {
-        path,
-        root,
-        sum,
-        count,
+    parse_sum_verify_command(args, "sum-verify-absent-many", |path, against| {
+        Command::SumVerifyAbsentMany { path, against }
     })
 }
 
@@ -1223,30 +1167,8 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let (path, values) = match parse_file_and_flags(
-        args,
-        "sum-verify-absent-compact",
-        &["--root", "--sum", "--count"],
-    )? {
-        None => return Ok(Command::Help),
-        Some(parsed) => parsed,
-    };
-    let root = parse_root(
-        values[0]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--root"))?,
-    )?;
-    let sum = parse_amount(
-        values[1]
-            .as_deref()
-            .ok_or(CliError::MissingValue("--sum"))?,
-    )?;
-    let count = values[2].as_deref().map(parse_count).transpose()?;
-    Ok(Command::SumVerifyAbsentCompact {
-        path,
-        root,
-        sum,
-        count,
+    parse_sum_verify_command(args, "sum-verify-absent-compact", |path, against| {
+        Command::SumVerifyAbsentCompact { path, against }
     })
 }
 
@@ -1376,47 +1298,21 @@ pub fn run(command: Command) -> Result<String, CliError> {
             },
         ),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
-        Command::SumVerify {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify(&path, root, sum, count),
+        Command::SumVerify { path, against } => run_sum_verify(&path, &against),
         Command::SumAbsent { path, account } => run_sum_absent(&path, &account),
-        Command::SumVerifyAbsent {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify_absent(&path, root, sum, count),
+        Command::SumVerifyAbsent { path, against } => run_sum_verify_absent(&path, &against),
         Command::SumProveMany { path, accounts } => run_sum_prove_many(&path, &accounts),
-        Command::SumVerifyMany {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify_many(&path, root, sum, count),
+        Command::SumVerifyMany { path, against } => run_sum_verify_many(&path, &against),
         Command::SumAbsentMany { path, accounts } => run_sum_absent_many(&path, &accounts),
-        Command::SumVerifyAbsentMany {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify_absent_many(&path, root, sum, count),
+        Command::SumVerifyAbsentMany { path, against } => {
+            run_sum_verify_absent_many(&path, &against)
+        }
         Command::SumProveCompact { path, accounts } => run_sum_prove_compact(&path, &accounts),
-        Command::SumVerifyCompact {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify_compact(&path, root, sum, count),
+        Command::SumVerifyCompact { path, against } => run_sum_verify_compact(&path, &against),
         Command::SumAbsentCompact { path, accounts } => run_sum_absent_compact(&path, &accounts),
-        Command::SumVerifyAbsentCompact {
-            path,
-            root,
-            sum,
-            count,
-        } => run_sum_verify_absent_compact(&path, root, sum, count),
+        Command::SumVerifyAbsentCompact { path, against } => {
+            run_sum_verify_absent_compact(&path, &against)
+        }
         Command::Solvency {
             path,
             root,
@@ -1501,12 +1397,11 @@ fn run_sum_build(path: &str) -> Result<String, CliError> {
         let leaves = parse_sum_csv(&text).map_err(CliError::SumCsv)?;
         let tree = MerkleSumTree::from_leaves(leaves).map_err(CliError::SumOverflow)?;
         let (hash, total) = tree.root().expect("parse_sum_csv rejects empty input");
-        let committed = tree.commitment().expect("non-empty");
+        let commitment = tree.commitment().expect("non-empty");
         Ok(format!(
-            "root={}\nsum={total}\ncount={}\ncommitted={}\n",
+            "root={}\nsum={total}\ncount={}\ncommitment={commitment}\n",
             to_hex32(&hash),
-            tree.len(),
-            to_hex32(&committed.digest)
+            tree.len()
         ))
     }
 }
@@ -1542,36 +1437,64 @@ fn run_sum_prove(path: &str, account: &[u8; 32]) -> Result<String, CliError> {
     }
 }
 
-fn run_sum_verify(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+#[cfg(feature = "merkle_sum")]
+fn sum_ok_line(against: &SumAgainst) -> &'static str {
+    match against {
+        SumAgainst::Root { count: None, .. } => "ok (path only, leaf count not bound)",
+        _ => "ok",
+    }
+}
+
+#[cfg(feature = "merkle_sum")]
+fn check_sum_against<E>(
+    against: &SumAgainst,
+    verify: impl FnOnce(&crate::sum::SumCommitment) -> Result<(), E>,
+    matches: impl FnOnce(&crate::sum::SumNode) -> Result<(), E>,
+) -> Result<(), E> {
+    use crate::sum::{SumCommitment, SumNode};
+
+    match against {
+        SumAgainst::Commitment { digest, leaf_count } => verify(&SumCommitment {
+            digest: *digest,
+            leaf_count: *leaf_count,
+        }),
+        SumAgainst::Root {
+            hash,
+            sum,
+            count: Some(n),
+        } => verify(&SumCommitment::from_root(
+            &SumNode::new(*hash, *sum),
+            *n as u64,
+        )),
+        SumAgainst::Root {
+            hash,
+            sum,
+            count: None,
+        } => matches(&SumNode::new(*hash, *sum)),
+    }
+}
+
+fn run_sum_verify(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_proof_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_proof_text;
 
         let (leaf, proof) =
             parse_sum_proof_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof
-                .verify(&leaf, &commitment)
-                .map_err(CliError::SumProof)?;
-        } else {
-            proof
-                .matches_root(&leaf, &published)
-                .map_err(CliError::SumProof)?;
-        }
+        check_sum_against(
+            against,
+            |commitment| proof.verify(&leaf, commitment),
+            |published| proof.matches_root(&leaf, published),
+        )
+        .map_err(CliError::SumProof)?;
         Ok(format!(
-            "ok\naccount={}\namount={}\n",
+            "{}\naccount={}\namount={}\n",
+            sum_ok_line(against),
             crate::to_hex32(&leaf.account_id),
             leaf.amount
         ))
@@ -1600,31 +1523,26 @@ fn run_sum_absent(path: &str, account: &[u8; 32]) -> Result<String, CliError> {
     }
 }
 
-fn run_sum_verify_absent(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+fn run_sum_verify_absent(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify-absent"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_absent_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_absent_text;
 
         let proof = parse_sum_absent_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof.verify(&commitment).map_err(CliError::Absence)?;
-        } else {
-            proof.matches_root(&published).map_err(CliError::Absence)?;
-        }
+        check_sum_against(
+            against,
+            |commitment| proof.verify(commitment),
+            |published| proof.matches_root(published),
+        )
+        .map_err(CliError::Absence)?;
         Ok(format!(
-            "ok\naccount={}\nabsent\n",
+            "{}\naccount={}\nabsent\n",
+            sum_ok_line(against),
             crate::to_hex32(&proof.query)
         ))
     }
@@ -1654,30 +1572,24 @@ fn run_sum_prove_many(path: &str, accounts: &[[u8; 32]]) -> Result<String, CliEr
     }
 }
 
-fn run_sum_verify_many(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+fn run_sum_verify_many(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify-many"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_multi_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_multi_text;
 
         let proof = parse_sum_multi_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof.verify(&commitment).map_err(CliError::SumProof)?;
-        } else {
-            proof.matches_root(&published).map_err(CliError::SumProof)?;
-        }
-        let mut out = format!("ok\ncount={}\n", proof.len());
+        check_sum_against(
+            against,
+            |commitment| proof.verify(commitment),
+            |published| proof.matches_root(published),
+        )
+        .map_err(CliError::SumProof)?;
+        let mut out = format!("{}\ncount={}\n", sum_ok_line(against), proof.len());
         for item in &proof.items {
             out.push_str(&format!(
                 "account={}\namount={}\n",
@@ -1824,31 +1736,26 @@ fn run_sum_prove_compact(path: &str, accounts: &[[u8; 32]]) -> Result<String, Cl
     }
 }
 
-fn run_sum_verify_compact(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+fn run_sum_verify_compact(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify-compact"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_compact_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_compact_text;
 
         let proof = parse_sum_compact_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof.verify(&commitment).map_err(CliError::SumProof)?;
-        } else {
-            proof.matches_root(&published).map_err(CliError::SumProof)?;
-        }
+        check_sum_against(
+            against,
+            |commitment| proof.verify(commitment),
+            |published| proof.matches_root(published),
+        )
+        .map_err(CliError::SumProof)?;
         let mut out = format!(
-            "ok\ncount={}\nsiblings={}\n",
+            "{}\ncount={}\nsiblings={}\n",
+            sum_ok_line(against),
             proof.len(),
             proof.sibling_count()
         );
@@ -1892,31 +1799,25 @@ fn run_sum_absent_many(path: &str, accounts: &[[u8; 32]]) -> Result<String, CliE
     }
 }
 
-fn run_sum_verify_absent_many(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+fn run_sum_verify_absent_many(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify-absent-many"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_absent_multi_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_absent_multi_text;
 
         let proof =
             parse_sum_absent_multi_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof.verify(&commitment).map_err(CliError::Absence)?;
-        } else {
-            proof.matches_root(&published).map_err(CliError::Absence)?;
-        }
-        let mut out = format!("ok\ncount={}\n", proof.len());
+        check_sum_against(
+            against,
+            |commitment| proof.verify(commitment),
+            |published| proof.matches_root(published),
+        )
+        .map_err(CliError::Absence)?;
+        let mut out = format!("{}\ncount={}\n", sum_ok_line(against), proof.len());
         for item in &proof.items {
             out.push_str(&format!(
                 "account={}\nabsent\n",
@@ -1955,32 +1856,27 @@ fn run_sum_absent_compact(path: &str, accounts: &[[u8; 32]]) -> Result<String, C
     }
 }
 
-fn run_sum_verify_absent_compact(
-    path: &str,
-    root: [u8; 32],
-    sum: u128,
-    count: Option<usize>,
-) -> Result<String, CliError> {
+fn run_sum_verify_absent_compact(path: &str, against: &SumAgainst) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (path, root, sum, count);
+        let _ = (path, against);
         Err(needs_merkle_sum("sum-verify-absent-compact"))
     }
     #[cfg(feature = "merkle_sum")]
     {
-        use crate::sum::{parse_sum_compact_absent_text, SumCommitment, SumNode};
+        use crate::sum::parse_sum_compact_absent_text;
 
         let proof =
             parse_sum_compact_absent_text(&read_file(path)?).map_err(CliError::SumProofText)?;
-        let published = SumNode::new(root, sum);
-        if let Some(count) = count {
-            let commitment = SumCommitment::from_root(&published, count as u64);
-            proof.verify(&commitment).map_err(CliError::Absence)?;
-        } else {
-            proof.matches_root(&published).map_err(CliError::Absence)?;
-        }
+        check_sum_against(
+            against,
+            |commitment| proof.verify(commitment),
+            |published| proof.matches_root(published),
+        )
+        .map_err(CliError::Absence)?;
         let mut out = format!(
-            "ok\ncount={}\nneighbors={}\nsiblings={}\n",
+            "{}\ncount={}\nneighbors={}\nsiblings={}\n",
+            sum_ok_line(against),
             proof.len(),
             proof.neighbor_count(),
             proof.compact.sibling_count()
@@ -3823,13 +3719,12 @@ mod tests {
             ])
             .unwrap();
             let (hash, total) = tree.root().unwrap();
-            let committed = tree.commitment().unwrap();
+            let commitment = tree.commitment().unwrap();
             assert_eq!(
                 out,
                 format!(
-                    "root={}\nsum={total}\ncount=2\ncommitted={}\n",
-                    to_hex32(&hash),
-                    to_hex32(&committed.digest)
+                    "root={}\nsum={total}\ncount=2\ncommitment={commitment}\n",
+                    to_hex32(&hash)
                 )
             );
             assert_eq!(total, 42);
@@ -3859,9 +3754,11 @@ mod tests {
             parse_args(args(&["sum-verify", "p.txt", "--root", &root, "--sum=50"])).unwrap(),
             Command::SumVerify {
                 path: String::from("p.txt"),
-                root: [8u8; 32],
-                sum: 50,
-                count: None,
+                against: SumAgainst::Root {
+                    hash: [8u8; 32],
+                    sum: 50,
+                    count: None,
+                },
             }
         );
         assert_eq!(
@@ -3877,10 +3774,55 @@ mod tests {
             .unwrap(),
             Command::SumVerify {
                 path: String::from("p.txt"),
-                root: [8u8; 32],
-                sum: 50,
-                count: Some(3),
+                against: SumAgainst::Root {
+                    hash: [8u8; 32],
+                    sum: 50,
+                    count: Some(3),
+                },
             }
+        );
+        let wrap = format!("3:{root}");
+        assert_eq!(
+            parse_args(args(&["sum-verify", "p.txt", "--commitment", &wrap])).unwrap(),
+            Command::SumVerify {
+                path: String::from("p.txt"),
+                against: SumAgainst::Commitment {
+                    digest: [8u8; 32],
+                    leaf_count: 3,
+                },
+            }
+        );
+        assert_eq!(
+            parse_args(args(&[
+                "sum-verify",
+                "p.txt",
+                &format!("--commitment={wrap}")
+            ]))
+            .unwrap(),
+            Command::SumVerify {
+                path: String::from("p.txt"),
+                against: SumAgainst::Commitment {
+                    digest: [8u8; 32],
+                    leaf_count: 3,
+                },
+            }
+        );
+        let both = parse_args(args(&[
+            "sum-verify",
+            "p.txt",
+            "--root",
+            &root,
+            "--sum",
+            "50",
+            "--commitment",
+            &wrap,
+        ]))
+        .unwrap_err();
+        assert!(matches!(both, CliError::Usage(_)));
+        assert!(both.to_string().contains("--commitment"));
+        assert_eq!(
+            parse_args(args(&["sum-verify", "p.txt"])).unwrap_err(),
+            CliError::MissingValue("--commitment")
         );
         let err = parse_args(args(&[
             "sum-verify",
@@ -3976,9 +3918,11 @@ mod tests {
             .unwrap(),
             Command::SumVerifyMany {
                 path: String::from("p.txt"),
-                root: [8u8; 32],
-                sum: 50,
-                count: Some(3),
+                against: SumAgainst::Root {
+                    hash: [8u8; 32],
+                    sum: 50,
+                    count: Some(3),
+                },
             }
         );
         assert_eq!(
@@ -4000,9 +3944,11 @@ mod tests {
             .unwrap(),
             Command::SumVerifyAbsent {
                 path: String::from("p.txt"),
-                root: [8u8; 32],
-                sum: 50,
-                count: None,
+                against: SumAgainst::Root {
+                    hash: [8u8; 32],
+                    sum: 50,
+                    count: None,
+                },
             }
         );
         assert_eq!(
@@ -4051,9 +3997,11 @@ mod tests {
             .unwrap(),
             Command::SumVerifyAbsentMany {
                 path: String::from("p.txt"),
-                root: [8u8; 32],
-                sum: 50,
-                count: Some(3),
+                against: SumAgainst::Root {
+                    hash: [8u8; 32],
+                    sum: 50,
+                    count: Some(3),
+                },
             }
         );
     }
@@ -4085,7 +4033,17 @@ mod tests {
 
         let p = proof_path.to_str().unwrap();
         let ok = run_from_args(args(&["sum-verify", p, "--root", &root, "--sum", "50"])).unwrap();
-        assert_eq!(ok, format!("ok\naccount={b}\namount=2\n"));
+        assert_eq!(
+            ok,
+            format!("ok (path only, leaf count not bound)\naccount={b}\namount=2\n")
+        );
+        let wrap = built
+            .lines()
+            .find(|line| line.starts_with("commitment="))
+            .unwrap()
+            .trim_start_matches("commitment=");
+        let via_wrap = run_from_args(args(&["sum-verify", p, "--commitment", wrap])).unwrap();
+        assert_eq!(via_wrap, format!("ok\naccount={b}\namount=2\n"));
 
         // A lower published total is caught even though the hash matches.
         let err =
@@ -4182,7 +4140,10 @@ mod tests {
             "50",
         ]))
         .unwrap();
-        assert_eq!(ok, format!("ok\naccount={missing}\nabsent\n"));
+        assert_eq!(
+            ok,
+            format!("ok (path only, leaf count not bound)\naccount={missing}\nabsent\n")
+        );
 
         let err = run_from_args(args(&[
             "sum-absent",
@@ -4276,7 +4237,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             ok,
-            format!("ok\ncount=2\naccount={c}\namount=8\naccount={a}\namount=40\n")
+            format!(
+                "ok (path only, leaf count not bound)\ncount=2\naccount={c}\namount=8\naccount={a}\namount=40\n"
+            )
         );
 
         let ok_count = run_from_args(args(&[
@@ -4290,7 +4253,10 @@ mod tests {
             "3",
         ]))
         .unwrap();
-        assert_eq!(ok_count, ok);
+        assert_eq!(
+            ok_count,
+            format!("ok\ncount=2\naccount={c}\namount=8\naccount={a}\namount=40\n")
+        );
         let err = run_from_args(args(&[
             "sum-verify-many",
             p,
@@ -4362,9 +4328,11 @@ mod tests {
             .unwrap(),
             Command::SumVerifyAbsentCompact {
                 path: String::from("p.txt"),
-                root: [4u8; 32],
-                sum: 50,
-                count: Some(3),
+                against: SumAgainst::Root {
+                    hash: [4u8; 32],
+                    sum: 50,
+                    count: Some(3),
+                },
             }
         );
         assert_eq!(
@@ -4421,7 +4389,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             ok,
-            format!("ok\ncount=2\naccount={mid}\nabsent\naccount={below}\nabsent\n")
+            format!(
+                "ok (path only, leaf count not bound)\ncount=2\naccount={mid}\nabsent\naccount={below}\nabsent\n"
+            )
         );
 
         let ok_count = run_from_args(args(&[
@@ -4435,7 +4405,10 @@ mod tests {
             "3",
         ]))
         .unwrap();
-        assert_eq!(ok_count, ok);
+        assert_eq!(
+            ok_count,
+            format!("ok\ncount=2\naccount={mid}\nabsent\naccount={below}\nabsent\n")
+        );
         let err = run_from_args(args(&[
             "sum-verify-absent-many",
             p,

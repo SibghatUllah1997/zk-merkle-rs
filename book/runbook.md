@@ -77,10 +77,10 @@ Prints:
 root=<64 hex>
 sum=<total>
 count=<leaves>
-committed=<64 hex>
+commitment=<leaves>:<64 hex>
 ```
 
-`sum` is the sum of the CSV amounts. `committed` wraps that root with
+`sum` is the sum of the CSV amounts. `commitment` wraps that root with
 `count` so a proof cannot claim a different tree size. Odd layers promote
 the last node, so the last amount is not counted twice. An unreadable file
 or empty CSV exits 1 (empty CSV is treated as a usage problem, exit 2).
@@ -99,13 +99,15 @@ An unknown account id exits 1.
 ## Verify a sum-tree proof
 
 ```bash
+cargo run --features merkle_sum --bin merkle -- sum-verify proof.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-verify proof.txt --root <hex> --sum <total>
 cargo run --features merkle_sum --bin merkle -- sum-verify proof.txt --root <hex> --sum <total> --count <n>
 ```
 
-Pass the root and total the exchange published. `--count` also checks the
-committed wrap printed by `sum-build`. Prints `ok` with the account and
-amount, or exits 1 and says whether the hash, the total, or the count failed.
+Pass the `commitment=` line `sum-build` printed. `--root --sum` only checks
+that the path leads to that pair. `--count` (or `--commitment`) binds the
+wrap. Prints `ok` with the account and amount, or exits 1 and says whether
+the hash, the total, or the count failed.
 
 ## Export several accounts at once
 
@@ -117,12 +119,13 @@ Prints `kind=multi` plus one numbered inclusion proof per account, in the
 order the flags were given. Redirect that to a file. An unknown id exits 1.
 
 ```bash
+cargo run --features merkle_sum --bin merkle -- sum-verify-many multi.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-verify-many multi.txt --root <hex> --sum <total>
 cargo run --features merkle_sum --bin merkle -- sum-verify-many multi.txt --root <hex> --sum <total> --count <n>
 ```
 
 Prints `ok` with `count` and each account/amount, or exits 1 if any path
-fails. `--count` checks every item against the committed wrap.
+fails. `--commitment` (or `--count`) checks every item against the wrap.
 
 
 ## Export a compact proof that shares siblings
@@ -138,12 +141,13 @@ Prints `kind=sum-compact` with sorted unique accounts and a shared sibling
 list. Redirect that to a file. An unknown id exits 1.
 
 ```bash
+cargo run --features merkle_sum --bin merkle -- sum-verify-compact compact.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-verify-compact compact.txt --root <hex> --sum <total>
 cargo run --features merkle_sum --bin merkle -- sum-verify-compact compact.txt --root <hex> --sum <total> --count <n>
 ```
 
 Prints `ok` with `count`, `siblings`, and each account, or exits 1 if the
-path fails. `--count` checks the committed wrap.
+path fails. `--commitment` (or `--count`) checks the wrap.
 
 ## Prove an account id is missing
 
@@ -157,13 +161,14 @@ Prints `kind=absent` plus the neighbouring inclusion proofs. Redirect that
 to a file. Then:
 
 ```bash
+cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --root <hex> --sum <total>
 cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --root <hex> --sum <total> --count <n>
 ```
 
 Prints `ok` with the query account, or exits 1 if the neighbours do not
-bound the query, fail inclusion, or (with `--count`) claim a different
-tree size.
+bound the query, fail inclusion, or (with `--commitment` or `--count`)
+claim a different tree size.
 
 ## Prove several ids are missing with shared neighbours
 
@@ -173,6 +178,7 @@ inclusion proof for all the neighbour leaves instead.
 
 ```bash
 cargo run --features merkle_sum --bin merkle -- sum-absent-compact balances.csv --account <id-hex> --account <id-hex> > absent-compact.txt
+cargo run --features merkle_sum --bin merkle -- sum-verify-absent-compact absent-compact.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-verify-absent-compact absent-compact.txt --root <hex> --sum <total>
 cargo run --features merkle_sum --bin merkle -- sum-verify-absent-compact absent-compact.txt --root <hex> --sum <total> --count <n>
 ```
@@ -524,7 +530,9 @@ wasm-bindgen --target web --out-dir demo/pkg \
 python3 -m http.server --directory demo 8080
 ```
 
-Paste CLI output into the forms. `verifyRangeProof` needs `--features wasm,zk-range`.
+Paste CLI output into the forms: the `commitment=` line from `prove` or
+`sum-build`, plus the leaf index for a plain-tree proof. `verifyRangeProof`
+needs `--features wasm,zk-range`.
 
 ## Exit codes
 

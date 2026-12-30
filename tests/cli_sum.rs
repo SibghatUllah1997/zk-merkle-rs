@@ -40,18 +40,17 @@ fn sum_build_prints_root_hash_and_total() {
     ])
     .unwrap();
     let (hash, total) = tree.root().unwrap();
-    let committed = tree.commitment().unwrap();
+    let commitment = tree.commitment().unwrap();
     assert_eq!(
         printed,
         format!(
-            "root={}\nsum={total}\ncount=3\ncommitted={}\n",
-            to_hex32(&hash),
-            to_hex32(&committed.digest)
+            "root={}\nsum={total}\ncount=3\ncommitment={commitment}\n",
+            to_hex32(&hash)
         )
     );
     assert_eq!(total, 50);
     assert_eq!(
-        committed.digest,
+        commitment.digest,
         commit_sum_root(&tree.root_node().unwrap(), 3)
     );
 }
@@ -121,6 +120,26 @@ fn sum_prove_exports_a_proof_that_sum_verify_accepts() {
     );
     assert_eq!(
         String::from_utf8(ok.stdout).unwrap(),
+        format!("ok (path only, leaf count not bound)\naccount={account}\namount=400\n")
+    );
+
+    let wrap = tree.commitment().unwrap().to_string();
+    let via_wrap = merkle()
+        .args([
+            "sum-verify",
+            proof_path.to_str().unwrap(),
+            "--commitment",
+            &wrap,
+        ])
+        .output()
+        .expect("run merkle");
+    assert!(
+        via_wrap.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&via_wrap.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(via_wrap.stdout).unwrap(),
         format!("ok\naccount={account}\namount=400\n")
     );
 

@@ -162,7 +162,7 @@ The strict check used to be the one you had to know about. From here on the
 short name is the safe one, and anything weaker says so in its name.
 
 92. [x] Make `verify` check index and leaf count for single, naive and compact proofs, and rename the bare-root check to `matches_root` (2026-12-29)
-93. [ ] Do the same for the sum tree and the browser verifier
+93. [x] Do the same for the sum tree and the browser verifier (2026-12-30)
 94. [ ] Reject Poseidon hashes that are not canonical field elements
 95. [ ] Prove absence only against a tree that is itself shown to be sorted
 96. [ ] Keep the amount private in the range proof, and bind it to a sum-tree leaf

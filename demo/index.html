@@ -35,15 +35,18 @@
   <p class="hint">
     From <code>merkle prove --index N leaf&hellip;</code>: put the original leaf in
     the first box (UTF-8, same as the CLI), the <code>steps=</code> list in
-    the second, and the <code>root=</code> hex in the third.
+    the second, the <code>commitment=</code> <code>n:hex</code> wrap in the
+    third, and the leaf index in the fourth.
   </p>
   <form id="inclusion">
     <label for="leaf">Leaf (UTF-8)</label>
     <input id="leaf" name="leaf" autocomplete="off" spellcheck="false">
     <label for="steps">Steps (<code>L:hex,R:hex</code>)</label>
     <input id="steps" name="steps" autocomplete="off" spellcheck="false">
-    <label for="root">Root (hex)</label>
-    <input id="root" name="root" autocomplete="off" spellcheck="false">
+    <label for="commitment">Commitment (<code>n:hex</code>)</label>
+    <input id="commitment" name="commitment" autocomplete="off" spellcheck="false">
+    <label for="index">Index</label>
+    <input id="index" name="index" inputmode="numeric" autocomplete="off" spellcheck="false">
     <button type="submit">Verify inclusion</button>
     <p id="inclusion-out"></p>
   </form>
@@ -51,16 +54,15 @@
   <h2>Merkle-sum inclusion</h2>
   <p class="hint">
     Paste the <code>key=value</code> file from <code>merkle sum-prove</code>.
-    The published root and total must come from the exchange, not from that
-    file.
+    The published <code>n:hex</code> commitment must come from the exchange
+    (the <code>commitment=</code> line from <code>sum-build</code>), not from
+    that file.
   </p>
   <form id="sum">
     <label for="proof-text">Proof text</label>
     <textarea id="proof-text" name="proof-text" spellcheck="false"></textarea>
-    <label for="sum-root">Published root (hex)</label>
-    <input id="sum-root" name="sum-root" autocomplete="off" spellcheck="false">
-    <label for="sum-total">Published total</label>
-    <input id="sum-total" name="sum-total" inputmode="numeric" autocomplete="off" spellcheck="false">
+    <label for="sum-commitment">Published commitment (<code>n:hex</code>)</label>
+    <input id="sum-commitment" name="sum-commitment" autocomplete="off" spellcheck="false">
     <button type="submit">Verify sum proof</button>
     <p id="sum-out"></p>
   </form>
@@ -68,16 +70,14 @@
   <h2>Merkle-sum non-inclusion</h2>
   <p class="hint">
     Paste the <code>key=value</code> file from <code>merkle sum-absent</code>.
-    The published root and total must come from the exchange, not from that
-    file. A pass means that account id is not among the leaves.
+    The published <code>n:hex</code> commitment must come from the exchange,
+    not from that file. A pass means that account id is not among the leaves.
   </p>
   <form id="absent">
     <label for="absent-text">Proof text</label>
     <textarea id="absent-text" name="absent-text" spellcheck="false"></textarea>
-    <label for="absent-root">Published root (hex)</label>
-    <input id="absent-root" name="absent-root" autocomplete="off" spellcheck="false">
-    <label for="absent-total">Published total</label>
-    <input id="absent-total" name="absent-total" inputmode="numeric" autocomplete="off" spellcheck="false">
+    <label for="absent-commitment">Published commitment (<code>n:hex</code>)</label>
+    <input id="absent-commitment" name="absent-commitment" autocomplete="off" spellcheck="false">
     <button type="submit">Verify absence</button>
     <p id="absent-out"></p>
   </form>
@@ -126,9 +126,10 @@
       const v = wasm.verifyInclusionProof(
         document.getElementById("leaf").value,
         document.getElementById("steps").value,
-        document.getElementById("root").value,
+        document.getElementById("commitment").value,
+        document.getElementById("index").value,
       );
-      show(out, v.ok, v.ok ? "included under this root" : explain(v));
+      show(out, v.ok, v.ok ? "included under this commitment" : explain(v));
       v.free();
     });
 
@@ -138,11 +139,10 @@
       if (!wasm) { show(out, false, "wasm not loaded"); return; }
       const v = wasm.verifySumProof(
         document.getElementById("proof-text").value,
-        document.getElementById("sum-root").value,
-        document.getElementById("sum-total").value,
+        document.getElementById("sum-commitment").value,
       );
       const msg = v.ok
-        ? ("account " + v.account + " with " + v.amount + " is under this root")
+        ? ("account " + v.account + " with " + v.amount + " is under this commitment")
         : explain(v);
       show(out, v.ok, msg);
       v.free();
@@ -154,11 +154,10 @@
       if (!wasm) { show(out, false, "wasm not loaded"); return; }
       const v = wasm.verifySumAbsent(
         document.getElementById("absent-text").value,
-        document.getElementById("absent-root").value,
-        document.getElementById("absent-total").value,
+        document.getElementById("absent-commitment").value,
       );
       const msg = v.ok
-        ? ("account " + v.account + " is not under this root")
+        ? ("account " + v.account + " is not under this commitment")
         : explain(v);
       show(out, v.ok, msg);
       v.free();

@@ -74,8 +74,9 @@ another system, and treat the index as unproven.
 
 - **Trusting the root.** A proof only shows a leaf is under *some* root. Get
   the root (or commitment) from a source you trust.
-- **`matches_root` is position-free.** So are `verifyInclusionProof` in the
-  browser build and the CLI's `verify --root`, which still take a bare root.
+- **`matches_root` is position-free.** So is the CLI's `verify --root`,
+  which still takes a bare root. `verifyInclusionProof` in the browser
+  takes a commitment and an index, like `verify --commitment`.
 - **Hashed-leaf constructors.** `from_hashed_leaves` takes 32-byte values as
   is. If those are not `hash_leaf` outputs, domain separation is up to you.
 - **Algorithm agreement.** A verifier must use the same `HashAlgorithm` the
