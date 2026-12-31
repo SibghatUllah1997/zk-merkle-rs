@@ -1,6 +1,6 @@
 //! Merkle sum tree whose hashes show that the account ids are in order.
 //!
-//! An absence proof from [`MerkleSumTree`] shows
+//! An absence proof from [`crate::sum::MerkleSumTree`] shows
 //! two neighbouring leaves with the missing id between them. That is only
 //! worth something if the rest of the leaves are sorted, and nothing in the
 //! root says so. A publisher can put an account in the wrong place, count it
