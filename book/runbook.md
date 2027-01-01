@@ -546,8 +546,8 @@ order.
 
 ## Browser verifier
 
-The `wasm` feature exports `verifyInclusionProof`, `verifySumProof`, and
-`verifySumAbsent` for a static page. Build a `cdylib` as in
+The `wasm` feature exports `verifyInclusionProof`, `verifyOrderedProof`,
+`verifySumProof`, and `verifySumAbsent` for a static page. Build a `cdylib` as in
 [Verifying in the browser](wasm.md), then serve `demo/`:
 
 ```bash
@@ -559,8 +559,9 @@ wasm-bindgen --target web --out-dir demo/pkg \
 python3 -m http.server --directory demo 8080
 ```
 
-Paste CLI output into the forms: the `commitment=` line from `prove` or
-`sum-build`, plus the leaf index for a plain-tree proof. `verifyRangeProof`
+Paste CLI output into the forms: the `commitment=` line from `prove`,
+`sum-build` or `ordered-build`, plus the leaf index for a plain-tree proof and
+your account id for an `ordered-prove` file. `verifyRangeProof`
 needs `--features wasm,zk-range`.
 
 ## Exit codes

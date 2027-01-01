@@ -36,7 +36,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 
 #[cfg(feature = "zk-range")]
 use crate::hashing::from_hex;
-use crate::hashing::to_hex32;
+use crate::hashing::{to_hex32, try_from_hex32};
+use crate::ordered::{OrderedCommitment, OrderedProof};
 use crate::proof::parse_proof_steps;
 use crate::sum::{parse_sum_absent_text, parse_sum_proof_text, SumCommitment};
 use crate::verify_inclusion;
@@ -46,31 +47,38 @@ use crate::TreeCommitment;
 ///
 /// `account` and `amount` are filled only for a sum-tree proof that parsed,
 /// so a page can show which balance was checked even when the check fails.
+/// `listed` and `total` are results, so they stay empty until a proof passes.
 #[wasm_bindgen]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Verdict {
     ok: bool,
+    listed: bool,
     reason: String,
     account: String,
     amount: String,
+    total: String,
 }
 
 impl Verdict {
     fn pass() -> Self {
         Self {
             ok: true,
-            reason: String::new(),
-            account: String::new(),
-            amount: String::new(),
+            ..Self::default()
+        }
+    }
+
+    /// A pass that shows something to be in the tree.
+    fn pass_listed() -> Self {
+        Self {
+            listed: true,
+            ..Self::pass()
         }
     }
 
     fn fail(reason: impl Into<String>) -> Self {
         Self {
-            ok: false,
             reason: reason.into(),
-            account: String::new(),
-            amount: String::new(),
+            ..Self::default()
         }
     }
 }
@@ -81,6 +89,16 @@ impl Verdict {
     #[wasm_bindgen(getter)]
     pub fn ok(&self) -> bool {
         self.ok
+    }
+
+    /// `true` when the proof passed and shows the account, or the leaf, to be
+    /// in the tree.
+    ///
+    /// An absence proof passes with `ok` set and this left `false`. Use this
+    /// one to tell a customer that their balance is included.
+    #[wasm_bindgen(getter)]
+    pub fn listed(&self) -> bool {
+        self.listed
     }
 
     /// Why verification failed; empty when [`Verdict::ok`] is `true`.
@@ -99,6 +117,14 @@ impl Verdict {
     #[wasm_bindgen(getter)]
     pub fn amount(&self) -> String {
         self.amount.clone()
+    }
+
+    /// Total of all balances behind the commitment, as a decimal string.
+    ///
+    /// Only an ordered-tree proof that passed fills it.
+    #[wasm_bindgen(getter)]
+    pub fn total(&self) -> String {
+        self.total.clone()
     }
 }
 
@@ -119,7 +145,7 @@ pub fn verify_sum_proof(proof_text: &str, commitment: &str) -> Verdict {
     };
 
     let mut verdict = match proof.verify(&leaf, &commitment) {
-        Ok(()) => Verdict::pass(),
+        Ok(()) => Verdict::pass_listed(),
         Err(err) => Verdict::fail(err.to_string()),
     };
     verdict.account = to_hex32(&leaf.account_id);
@@ -173,6 +199,65 @@ pub fn verify_sum_absent(proof_text: &str, commitment: &str) -> Verdict {
     verdict
 }
 
+/// Verify the answer written by `merkle ordered-prove`.
+///
+/// The text holds an inclusion proof or an absence proof, and `ok` only says
+/// that it is valid. [`Verdict::listed`] says which answer it gives. `account`
+/// is the customer's own id, typed by them and not read from the file, because
+/// a proof about somebody else is valid too. `commitment` is the `n:hex` wrap
+/// that `merkle ordered-build` printed.
+///
+/// ```
+/// use merkle_tree::ordered::OrderedSumTree;
+/// use merkle_tree::sum::SumLeaf;
+/// use merkle_tree::to_hex32;
+/// use merkle_tree::wasm::verify_ordered_proof;
+///
+/// let leaves = [SumLeaf::new([1u8; 32], 40), SumLeaf::new([3u8; 32], 8)];
+/// let tree = OrderedSumTree::from_sorted_leaves(leaves).expect("sorted");
+/// let published = tree.commitment().expect("not empty").to_string();
+///
+/// let mine = [3u8; 32];
+/// let text = tree.answer(&mine).expect("not empty").to_string();
+/// let verdict = verify_ordered_proof(&text, &to_hex32(&mine), &published);
+/// assert!(verdict.ok() && verdict.listed());
+/// assert_eq!((verdict.amount(), verdict.total()), ("8".into(), "48".into()));
+///
+/// let gone = [2u8; 32];
+/// let text = tree.answer(&gone).expect("not empty").to_string();
+/// let verdict = verify_ordered_proof(&text, &to_hex32(&gone), &published);
+/// assert!(verdict.ok() && !verdict.listed());
+/// ```
+#[wasm_bindgen(js_name = verifyOrderedProof)]
+pub fn verify_ordered_proof(proof_text: &str, account: &str, commitment: &str) -> Verdict {
+    let commitment: OrderedCommitment = match commitment.trim().parse() {
+        Ok(commitment) => commitment,
+        Err(err) => return Verdict::fail(format!("commitment: {err}")),
+    };
+    let account = match try_from_hex32(account.trim()) {
+        Ok(account) => account,
+        Err(err) => return Verdict::fail(format!("account: {err}")),
+    };
+    let proof: OrderedProof = match proof_text.parse() {
+        Ok(proof) => proof,
+        Err(err) => return Verdict::fail(format!("proof: {err}")),
+    };
+
+    let mut verdict = match proof.verify(&account, &commitment) {
+        Ok(root) => Verdict {
+            listed: proof.amount().is_some(),
+            total: root.sum.to_string(),
+            ..Verdict::pass()
+        },
+        Err(err) => Verdict::fail(err.to_string()),
+    };
+    verdict.account = to_hex32(proof.account());
+    verdict.amount = proof
+        .amount()
+        .map_or_else(String::new, |amount| amount.to_string());
+    verdict
+}
+
 /// Verify a plain-tree inclusion proof for `leaf` (UTF-8 bytes, as in the CLI).
 ///
 /// `steps` uses the CLI path format, `R:<hex>,L:<hex>`; an empty string is the
@@ -194,7 +279,7 @@ pub fn verify_inclusion_proof(leaf: &str, steps: &str, commitment: &str, index: 
         Err(err) => return Verdict::fail(format!("steps: {err}")),
     };
     if verify_inclusion(leaf.as_bytes(), index, &steps, &commitment) {
-        Verdict::pass()
+        Verdict::pass_listed()
     } else {
         Verdict::fail("proof does not match the commitment")
     }
@@ -230,6 +315,7 @@ pub fn verify_range_proof_js(amount: &str, proof_hex: &str) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ordered::OrderedSumTree;
     use crate::sum::{
         sum_absent_to_text, sum_proof_to_text, MerkleSumTree, SumCommitment, SumLeaf, SumNode,
     };
@@ -244,6 +330,76 @@ mod tests {
         let tree = MerkleSumTree::from_leaves(leaves).expect("no overflow");
         let text = sum_proof_to_text(&leaves[2], &tree.prove(2).expect("in range"));
         (text, tree.commitment().expect("non-empty").to_string())
+    }
+
+    fn ordered_fixture() -> (OrderedSumTree, String) {
+        let leaves = [2u8, 4, 6].map(|n| SumLeaf::new([n; 32], u128::from(n) * 10));
+        let tree = OrderedSumTree::from_sorted_leaves(leaves).expect("sorted");
+        let published = tree.commitment().expect("not empty").to_string();
+        (tree, published)
+    }
+
+    #[test]
+    fn ordered_answers_say_whether_the_account_is_listed() {
+        let (tree, published) = ordered_fixture();
+        for n in 1..=7u8 {
+            let account = to_hex32(&[n; 32]);
+            let text = tree.answer(&[n; 32]).expect("not empty").to_string();
+            let pasted = format!("  0x{account}\n");
+            let verdict = verify_ordered_proof(&text, &pasted, &format!(" {published} "));
+            assert!(verdict.ok(), "{}", verdict.reason());
+            assert_eq!(verdict.listed(), n % 2 == 0);
+            assert_eq!(verdict.account(), account);
+            assert_eq!(verdict.total(), "120");
+            let amount = if n % 2 == 0 {
+                (u32::from(n) * 10).to_string()
+            } else {
+                String::new()
+            };
+            assert_eq!(verdict.amount(), amount);
+        }
+    }
+
+    #[test]
+    fn ordered_failures_never_look_like_a_result() {
+        let (tree, published) = ordered_fixture();
+        let text = tree.answer(&[4u8; 32]).expect("not empty").to_string();
+        let mine = to_hex32(&[4u8; 32]);
+        let theirs = to_hex32(&[6u8; 32]);
+        let richer = text.replace("amount=40", "amount=41");
+        for (text, account, commitment, reason) in [
+            (
+                text.as_str(),
+                theirs.as_str(),
+                published.as_str(),
+                "another account",
+            ),
+            (&richer, &mine, &published, "does not match the commitment"),
+            (
+                &text,
+                &mine,
+                &published.replace("3:", "4:"),
+                "published count is 4",
+            ),
+            (&text, &mine, "zz", "commitment: "),
+            (&text, "zz", &published, "account: "),
+            ("kind=ordered\n", &mine, &published, "proof: "),
+        ] {
+            let verdict = verify_ordered_proof(text, account, commitment);
+            assert!(!verdict.ok() && !verdict.listed());
+            assert!(verdict.reason().contains(reason), "{}", verdict.reason());
+            assert!(verdict.total().is_empty());
+        }
+    }
+
+    #[test]
+    fn only_an_inclusion_proof_counts_as_listed() {
+        let (text, commitment) = sum_fixture();
+        assert!(verify_sum_proof(&text, &commitment).listed());
+        assert!(!verify_sum_proof(&text, "3:zz").listed());
+        let (text, commitment) = absent_fixture();
+        let verdict = verify_sum_absent(&text, &commitment);
+        assert!(verdict.ok() && !verdict.listed());
     }
 
     #[test]

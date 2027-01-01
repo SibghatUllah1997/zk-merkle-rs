@@ -12,6 +12,7 @@ fn demo_page_calls_the_wasm_export_names() {
         "verifyInclusionProof",
         "verifySumProof",
         "verifySumAbsent",
+        "verifyOrderedProof",
         "verifyRangeProof",
     ] {
         assert!(html.contains(name), "demo page missing {name}");

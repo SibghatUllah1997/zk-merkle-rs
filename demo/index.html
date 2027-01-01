@@ -51,6 +51,25 @@
     <p id="inclusion-out"></p>
   </form>
 
+  <h2>Is my account in the total?</h2>
+  <p class="hint">
+    Paste the file the exchange gave you (<code>merkle ordered-prove</code>)
+    and type your own account id. The published <code>n:hex</code> commitment
+    comes from <code>ordered-build</code>, and must not be copied from that
+    file. The result says whether the account is listed or missing. The tree
+    proves its own order, so the exchange cannot have a valid proof of both.
+  </p>
+  <form id="ordered">
+    <label for="ordered-text">Proof text</label>
+    <textarea id="ordered-text" name="ordered-text" spellcheck="false"></textarea>
+    <label for="ordered-account">Your account id (64 hex characters)</label>
+    <input id="ordered-account" name="ordered-account" autocomplete="off" spellcheck="false">
+    <label for="ordered-commitment">Published commitment (<code>n:hex</code>)</label>
+    <input id="ordered-commitment" name="ordered-commitment" autocomplete="off" spellcheck="false">
+    <button type="submit">Check my account</button>
+    <p id="ordered-out"></p>
+  </form>
+
   <h2>Merkle-sum inclusion</h2>
   <p class="hint">
     Paste the <code>key=value</code> file from <code>merkle sum-prove</code>.
@@ -71,7 +90,8 @@
   <p class="hint">
     Paste the <code>key=value</code> file from <code>merkle sum-absent</code>.
     The published <code>n:hex</code> commitment must come from the exchange,
-    not from that file. A pass means that account id is not among the leaves.
+    not from that file. A pass means that account id is not among the leaves,
+    as long as the exchange sorted them. The check above does not need that.
   </p>
   <form id="absent">
     <label for="absent-text">Proof text</label>
@@ -130,6 +150,26 @@
         document.getElementById("index").value,
       );
       show(out, v.ok, v.ok ? "included under this commitment" : explain(v));
+      v.free();
+    });
+
+    document.getElementById("ordered").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const out = document.getElementById("ordered-out");
+      if (!wasm) { show(out, false, "wasm not loaded"); return; }
+      const v = wasm.verifyOrderedProof(
+        document.getElementById("ordered-text").value,
+        document.getElementById("ordered-account").value,
+        document.getElementById("ordered-commitment").value,
+      );
+      let msg = explain(v);
+      if (v.ok && v.listed) {
+        msg = "listed with " + v.amount + ", part of a total of " + v.total;
+      } else if (v.ok) {
+        msg = "the proof is valid: this account is NOT in the total of " + v.total;
+      }
+      // A valid absence proof is bad news for someone with a balance.
+      show(out, v.listed, msg);
       v.free();
     });
 

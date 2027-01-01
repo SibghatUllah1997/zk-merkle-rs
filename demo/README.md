@@ -1,7 +1,7 @@
 # Verifier demo
 
-A small static page that calls `verifyInclusionProof`, `verifySumProof`,
-and `verifySumAbsent` from the `wasm` feature. It does not reimplement
+A small static page that calls `verifyInclusionProof`, `verifyOrderedProof`,
+`verifySumProof`, and `verifySumAbsent` from the `wasm` feature. It does not reimplement
 hashing in JavaScript.
 
 ## Build the wasm module

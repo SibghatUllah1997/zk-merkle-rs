@@ -18,20 +18,37 @@ if (missing.ok) {
   show(`account ${missing.account} is not in this tree`);
 }
 missing.free();
+
+const mine = verifyOrderedProof(answerText, myAccountId, orderedCommitment);
+if (mine.listed) {
+  show(`your ${mine.amount} is part of ${mine.total}`);
+} else if (mine.ok) {
+  show("the exchange proved that you are not listed");
+} else {
+  show(`proof rejected: ${mine.reason}`);
+}
+mine.free();
 ```
 
 - `verifySumProof(proofText, commitment)` takes the text printed by
   `merkle sum-prove`, plus the `n:hex` wrap `sum-build` printed.
 - `verifySumAbsent(proofText, commitment)` takes the text printed by
   `merkle sum-absent` and checks that the query sits in a gap of that tree.
+- `verifyOrderedProof(answerText, account, commitment)` takes the text printed
+  by `merkle ordered-prove`, the customer's own account id, and the wrap
+  `ordered-build` printed. The text may prove either answer, so read `listed`
+  and not just `ok`. Prefer this one to `verifySumAbsent`, which trusts the
+  exchange to have sorted its tree.
 - `verifyInclusionProof(leaf, steps, commitment, index)` checks a plain-tree
   proof in the CLI's `R:<hex>,L:<hex>` path format against the wrap `prove`
   printed, at the claimed index.
 - `verifyRangeProof(amount, proofHex)` (needs `zk-range`) checks a Halo 2
   transcript that a public amount fits in 64 bits.
 
-They return a `Verdict` with `ok`, `reason`, `account`, and `amount`. They
-never throw: bad hex, a malformed file, and a mismatched proof all come back
+They return a `Verdict` with `ok`, `listed`, `reason`, `account`, `amount`, and
+`total`. `listed` is true only when a valid proof shows the account or leaf to
+be in the tree. `total` is filled by an ordered proof that passed. They never
+throw: bad hex, a malformed file, and a mismatched proof all come back
 as `ok = false` with a short reason. An absence check fills `account` with
 the missing id and leaves `amount` empty.
 

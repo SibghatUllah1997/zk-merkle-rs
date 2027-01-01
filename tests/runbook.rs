@@ -51,6 +51,7 @@ fn runbook_names_the_cli_commands() {
         "verifyInclusionProof",
         "verifySumProof",
         "verifySumAbsent",
+        "verifyOrderedProof",
     ] {
         assert!(book.contains(needle), "runbook missing {needle:?}");
     }

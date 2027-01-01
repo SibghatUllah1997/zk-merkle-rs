@@ -169,4 +169,4 @@ short name is the safe one, and anything weaker says so in its name.
 97. [ ] Replace the separate `sum-diff` limit flags with one `--limit name=value`
 98. [ ] Build with the oldest supported Rust in CI
 99. [x] Build, prove and check the ordered tree from the CLI, with one file that answers either way (2027-01-01)
-100. [ ] Check those files in the browser verifier
+100. [x] Check those files in the browser verifier (2027-01-01)
