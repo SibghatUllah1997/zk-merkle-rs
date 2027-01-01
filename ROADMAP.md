@@ -163,7 +163,7 @@ short name is the safe one, and anything weaker says so in its name.
 
 92. [x] Make `verify` check index and leaf count for single, naive and compact proofs, and rename the bare-root check to `matches_root` (2026-12-29)
 93. [x] Do the same for the sum tree and the browser verifier (2026-12-30)
-94. [ ] Reject Poseidon hashes that are not canonical field elements
+94. [x] Reject Poseidon hashes that are not canonical field elements (2027-01-01)
 95. [x] Prove absence only against a tree that is itself shown to be sorted (2026-12-30)
 96. [ ] Keep the amount private in the range proof, and bind it to a sum-tree leaf
 97. [ ] Replace the separate `sum-diff` limit flags with one `--limit name=value`

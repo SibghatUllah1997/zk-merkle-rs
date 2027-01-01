@@ -19,7 +19,9 @@ use alloc::{string::String, vec::Vec};
 
 use crate::cache::ProofIndexCache;
 use crate::commitment::TreeCommitment;
-use crate::error::{try_array32, HashNotImplemented, HexError, LengthError};
+use crate::error::{
+    try_array32, HashError, HashNotImplemented, HexError, LengthError, NonCanonicalHash,
+};
 use crate::hashing::{to_hex32, try_from_hex32, HashAlgorithm, TreeHasher};
 use crate::proof::{
     classify_compact_sibling, unique_sorted_indices, CompactMultiProof, CompactSibling,
@@ -222,15 +224,21 @@ impl MerkleTree {
 
     /// Build a tree from leaf hashes that were produced with `algorithm`
     /// (for example with [`crate::hash_leaf_with`]).
+    ///
+    /// Fails with [`HashError::NonCanonical`] when a hash is outside the range
+    /// of `algorithm`. Only Poseidon has such a range: two spellings of the same
+    /// field element would otherwise give two leaf lists one root.
     pub fn try_from_hashed_leaves_with<I>(
         algorithm: HashAlgorithm,
         hashes: I,
-    ) -> Result<Self, HashNotImplemented>
+    ) -> Result<Self, HashError>
     where
         I: IntoIterator<Item = [u8; 32]>,
     {
         let hasher = TreeHasher::new(algorithm)?;
-        Ok(Self::from_leaf_hashes(hasher, hashes.into_iter().collect()))
+        let hashes: Vec<[u8; 32]> = hashes.into_iter().collect();
+        hasher.check(&hashes)?;
+        Ok(Self::from_leaf_hashes(hasher, hashes))
     }
 
     fn from_leaves_inner<I, T>(hasher: TreeHasher, leaves: I) -> Self
@@ -330,21 +338,40 @@ impl MerkleTree {
     /// assert_eq!(tree.root(), MerkleTree::from_leaves(["a", "b", "c"]).root());
     /// ```
     pub fn append<T: AsRef<[u8]>>(&mut self, leaf: T) -> usize {
-        self.append_hashed(self.hasher.leaf(leaf.as_ref()))
+        let index = self.leaf_count();
+        let hash = self.hasher.leaf(leaf.as_ref());
+        self.extend_own_hashes(core::iter::once(hash));
+        index
     }
 
     /// Append one already-hashed leaf (`H(0x00 || data)`) and return its index.
-    pub fn append_hashed(&mut self, hash: [u8; 32]) -> usize {
+    ///
+    /// Only a Poseidon tree can fail; see [`Self::extend_hashed`].
+    pub fn append_hashed(&mut self, hash: [u8; 32]) -> Result<usize, NonCanonicalHash> {
         let index = self.leaf_count();
-        self.extend_hashed(core::iter::once(hash));
-        index
+        self.extend_hashed([hash])?;
+        Ok(index)
     }
 
     /// Append many already-hashed leaves with a single rebuild.
     ///
+    /// A hash that the tree's algorithm could not have produced is refused, and
+    /// then nothing is appended. SHA-256 and BLAKE3 trees take every hash.
+    pub fn extend_hashed<I>(&mut self, hashes: I) -> Result<(), NonCanonicalHash>
+    where
+        I: IntoIterator<Item = [u8; 32]>,
+    {
+        let hashes: Vec<[u8; 32]> = hashes.into_iter().collect();
+        self.hasher.check(&hashes)?;
+        self.extend_own_hashes(hashes);
+        Ok(())
+    }
+
+    /// Append hashes that this tree's hasher made or already checked.
+    ///
     /// Truncates the buffer back to the leaf layer in place so the existing
     /// allocation can hold the new parents, then rebuilds upper layers.
-    pub fn extend_hashed<I>(&mut self, hashes: I)
+    fn extend_own_hashes<I>(&mut self, hashes: I)
     where
         I: IntoIterator<Item = [u8; 32]>,
     {
@@ -724,7 +751,7 @@ impl<T: AsRef<[u8]>> core::iter::Extend<T> for MerkleTree {
     /// Hash each item as a leaf and append it, rebuilding the upper layers once.
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
         let hasher = self.hasher;
-        self.extend_hashed(iter.into_iter().map(|x| hasher.leaf(x.as_ref())));
+        self.extend_own_hashes(iter.into_iter().map(|x| hasher.leaf(x.as_ref())));
     }
 }
 
@@ -803,7 +830,7 @@ mod tests {
     fn proofs_stay_valid_after_append() {
         let mut tree = MerkleTree::from_leaves(["a", "b", "c"]);
         tree.append("d");
-        tree.append_hashed(hash_leaf(b"e"));
+        assert_eq!(tree.append_hashed(hash_leaf(b"e")), Ok(4));
         let root = tree.root().expect("root");
         for i in 0..tree.leaf_count() {
             assert!(tree.prove(i).expect("proof").matches_root(root));
@@ -1222,7 +1249,8 @@ mod tests {
         let expected = crate::hashing::poseidon_hash_nodes(
             &crate::hashing::poseidon_hash_leaf(b"a"),
             &crate::hashing::poseidon_hash_leaf(b"b"),
-        );
+        )
+        .expect("leaf hashes are canonical");
         assert_eq!(tree.root(), Some(expected));
         tree.extend(["c", "d", "e"]);
         let rebuilt =

@@ -161,6 +161,74 @@ impl core::fmt::Display for HashNotImplemented {
 #[cfg(feature = "std")]
 impl std::error::Error for HashNotImplemented {}
 
+/// These 32 bytes are not a hash that the algorithm can produce.
+///
+/// A Poseidon hash is a number below the BN254 modulus, but 32 bytes can hold
+/// numbers more than five times larger. Reducing one of those would give the
+/// same hash a second spelling. SHA-256 and BLAKE3 never return this error,
+/// because every 32-byte string is a valid digest for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NonCanonicalHash {
+    /// Stable algorithm name, e.g. `"poseidon"`.
+    pub algorithm: &'static str,
+    /// Position of the rejected hash among the hashes that were passed in.
+    /// For a pair of child nodes, `0` is the left one and `1` the right one.
+    pub index: usize,
+}
+
+impl core::fmt::Display for NonCanonicalHash {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "hash {} is not a canonical {} hash",
+            self.index, self.algorithm
+        )
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for NonCanonicalHash {}
+
+/// Why existing hashes could not be combined with a chosen algorithm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashError {
+    /// The algorithm is a placeholder in this build.
+    NotImplemented(HashNotImplemented),
+    /// One of the hashes is not in the algorithm's range.
+    NonCanonical(NonCanonicalHash),
+}
+
+impl core::fmt::Display for HashError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            HashError::NotImplemented(err) => err.fmt(f),
+            HashError::NonCanonical(err) => err.fmt(f),
+        }
+    }
+}
+
+impl From<HashNotImplemented> for HashError {
+    fn from(err: HashNotImplemented) -> Self {
+        HashError::NotImplemented(err)
+    }
+}
+
+impl From<NonCanonicalHash> for HashError {
+    fn from(err: NonCanonicalHash) -> Self {
+        HashError::NonCanonical(err)
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for HashError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            HashError::NotImplemented(err) => Some(err),
+            HashError::NonCanonical(err) => Some(err),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +319,20 @@ mod tests {
         let rescue = HashNotImplemented::new("rescue");
         assert_eq!(rescue.to_string(), "rescue hashing is not implemented yet");
         assert_ne!(rescue, err);
+    }
+
+    #[test]
+    fn hash_error_wraps_both_causes() {
+        let range = NonCanonicalHash {
+            algorithm: "poseidon",
+            index: 1,
+        };
+        let shown = "hash 1 is not a canonical poseidon hash";
+        assert_eq!(range.to_string(), shown);
+        assert_eq!(HashError::from(range).to_string(), shown);
+        let stub = HashNotImplemented::new("rescue");
+        assert_eq!(HashError::from(stub).to_string(), stub.to_string());
+        assert_ne!(HashError::from(stub), HashError::from(range));
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl InclusionProof {
     /// [`IndexedInclusionProof::verify`] when the root was published with its
     /// leaf count.
     pub fn matches_root(&self, root: [u8; 32]) -> bool {
-        self.rebuild_root(TreeHasher::Sha256) == root
+        self.rebuild_root(TreeHasher::Sha256) == Some(root)
     }
 
     /// Like [`Self::matches_root`], hashing the path with `algorithm`.
@@ -157,16 +157,24 @@ impl InclusionProof {
         algorithm: HashAlgorithm,
         root: [u8; 32],
     ) -> Result<bool, HashNotImplemented> {
-        Ok(self.rebuild_root(TreeHasher::new(algorithm)?) == root)
+        Ok(self.rebuild_root(TreeHasher::new(algorithm)?) == Some(root))
     }
 
-    fn rebuild_root(&self, hasher: TreeHasher) -> [u8; 32] {
-        self.steps
-            .iter()
-            .fold(self.leaf_hash, |acc, step| match step.side {
+    /// Root implied by this path, or `None` when one of its hashes is not one
+    /// that `hasher` could have produced.
+    fn rebuild_root(&self, hasher: TreeHasher) -> Option<[u8; 32]> {
+        if !hasher.accepts(&self.leaf_hash) {
+            return None;
+        }
+        self.steps.iter().try_fold(self.leaf_hash, |acc, step| {
+            if !hasher.accepts(&step.sibling) {
+                return None;
+            }
+            Some(match step.side {
                 SiblingSide::Left => hasher.nodes(&step.sibling, &acc),
                 SiblingSide::Right => hasher.nodes(&acc, &step.sibling),
             })
+        })
     }
 
     /// Leaf hash as lowercase hex.
@@ -273,7 +281,9 @@ impl IndexedInclusionProof {
             }
             idx /= 2;
         }
-        commitment.opens_to(&self.proof.rebuild_root(hasher))
+        self.proof
+            .rebuild_root(hasher)
+            .map_or(false, |root| commitment.opens_to(&root))
     }
 
     /// Leaf hash as lowercase hex.
@@ -358,7 +368,7 @@ impl MultiProof {
         Ok(self
             .proofs
             .iter()
-            .all(|item| item.proof.rebuild_root(hasher) == root))
+            .all(|item| item.proof.rebuild_root(hasher) == Some(root)))
     }
 }
 
@@ -544,11 +554,14 @@ impl CompactMultiProof {
     }
 
     /// Root implied by the claimed leaves, or `None` when the proof is
-    /// malformed, incomplete, has leftovers, or claims nothing.
+    /// malformed, incomplete, has leftovers, claims nothing, or holds a hash
+    /// that `hasher` could not have produced.
     fn rebuild_root(&self, hasher: TreeHasher) -> Option<[u8; 32]> {
         if !self.structure_ok() || self.indices.is_empty() {
             return None;
         }
+        hasher.check(&self.leaves).ok()?;
+        hasher.check(&self.siblings).ok()?;
 
         let mut known_idx = self.indices.clone();
         let mut known_hash = self.leaves.clone();

@@ -51,6 +51,15 @@ preimages fit in BN254 field elements. Parent hashes mix the two child
 digests under the node domain tag. Build a tree with
 `MerkleTree::try_from_leaves_with(HashAlgorithm::Poseidon, leaves)`.
 
+A Poseidon hash is a number below the BN254 modulus, and 32 bytes have room for
+numbers more than five times larger. `h` and `h + modulus` are different bytes
+but the same field element, so a hasher that quietly reduces its inputs accepts
+one proof in several spellings. Anything that remembers proofs or leaf hashes by
+their bytes, like a list of spent leaves, could then be shown the same leaf
+twice. So only the smallest spelling counts here. Proofs holding another one do
+not verify, and `poseidon_hash_nodes`, `try_from_hashed_leaves_with` and
+`append_hashed` return `NonCanonicalHash` with the position of the bad input.
+
 ## What the prefixes do not do
 
 They do not make SHA-256 into a zk-friendly hash. They only keep leaf hashes

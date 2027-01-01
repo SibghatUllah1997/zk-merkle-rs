@@ -118,7 +118,8 @@ pub use chunk::chunk_reader;
 pub use chunk::{chunk_bytes, chunk_bytes_owned, chunk_count, ChunkSizeError, Chunks};
 pub use commitment::{ParseCommitmentError, TreeCommitment};
 pub use error::{
-    try_array32, HashNotImplemented, HexError, LengthError, ParseStepsError, UnknownAlgorithm,
+    try_array32, HashError, HashNotImplemented, HexError, LengthError, NonCanonicalHash,
+    ParseStepsError, UnknownAlgorithm,
 };
 #[cfg(feature = "blake3")]
 pub use hashing::{blake3_hash_leaf, blake3_hash_nodes};

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-01
+
+- A Poseidon proof could be written in several ways. Any hash in it still verified after adding the BN254 modulus, because the hasher reduced its inputs. Proofs now verify only with canonical hashes: single, naive and compact, leaf hashes and siblings. Roots and honest proofs do not change.
+- **Breaking:** `poseidon_hash_nodes` returns a `Result`, and `hash_nodes_with` and `try_from_hashed_leaves_with` fail with the new `HashError`. `append_hashed` and `extend_hashed` return a `Result` too. They only fail on a Poseidon tree, and then the tree is left as it was. `NonCanonicalHash` names the position of the bad hash.
+
 ## 2026-12-30
 
 - `ordered::OrderedSumTree` is a sum tree whose nodes also hash the smallest and largest account id below them. Proofs check the order at every step, so one published commitment can never support both an inclusion and an absence proof for the same id, or list an id twice. An absence proof is one path instead of two.

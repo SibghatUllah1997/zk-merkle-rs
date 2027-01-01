@@ -79,6 +79,8 @@ another system, and treat the index as unproven.
   takes a commitment and an index, like `verify --commitment`.
 - **Hashed-leaf constructors.** `from_hashed_leaves` takes 32-byte values as
   is. If those are not `hash_leaf` outputs, domain separation is up to you.
+  A Poseidon tree checks one thing more: each value must be a canonical field
+  element, in trees and in proofs.
 - **Algorithm agreement.** A verifier must use the same `HashAlgorithm` the
   tree was built with. Mixing them fails closed: proofs simply do not verify.
 - **Constant time.** Verification compares public data, so it is not written

@@ -25,12 +25,12 @@ use alloc::{string::String, vec::Vec};
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{HashNotImplemented, HexError, UnknownAlgorithm};
+use crate::error::{HashError, HashNotImplemented, HexError, NonCanonicalHash, UnknownAlgorithm};
 
 #[cfg(feature = "poseidon")]
 use ark_bn254::Fr;
 #[cfg(feature = "poseidon")]
-use ark_ff::{BigInteger, PrimeField};
+use ark_ff::{BigInt, BigInteger, PrimeField};
 #[cfg(feature = "poseidon")]
 use light_poseidon_nostd::{Poseidon, PoseidonHasher};
 
@@ -316,14 +316,41 @@ impl TreeHasher {
         }
     }
 
+    /// `true` when `hash` is the one way to write a hash of this algorithm.
+    pub(crate) fn accepts(self, hash: &[u8; 32]) -> bool {
+        #[cfg(feature = "poseidon")]
+        if self == Self::Poseidon {
+            return poseidon_field_from_bytes(hash).is_some();
+        }
+        let _ = hash;
+        true
+    }
+
+    /// Check hashes that came from a caller, reporting the first bad position.
+    pub(crate) fn check(self, hashes: &[[u8; 32]]) -> Result<(), NonCanonicalHash> {
+        match hashes.iter().position(|hash| !self.accepts(hash)) {
+            None => Ok(()),
+            Some(index) => Err(NonCanonicalHash {
+                algorithm: self.algorithm().name(),
+                index,
+            }),
+        }
+    }
+
     /// Domain-separated parent hash.
+    ///
+    /// Both children must have passed [`Self::accepts`] or come out of this
+    /// hasher. Proofs and trees check what they are given before they get here.
     pub(crate) fn nodes(self, left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
         match self {
             Self::Sha256 => hash_nodes(left, right),
             #[cfg(feature = "blake3")]
             Self::Blake3 => blake3_hash_nodes(left, right),
             #[cfg(feature = "poseidon")]
-            Self::Poseidon => poseidon_hash_nodes(left, right),
+            Self::Poseidon => poseidon_nodes(
+                Fr::from_be_bytes_mod_order(left),
+                Fr::from_be_bytes_mod_order(right),
+            ),
         }
     }
 }
@@ -345,19 +372,22 @@ pub fn hash_leaf_with(
 }
 
 /// Hash two child nodes with `algorithm`. SHA-256 always succeeds.
+///
+/// Poseidon refuses a child that is not a canonical field element; see
+/// [`NonCanonicalHash`].
 pub fn hash_nodes_with(
     algorithm: HashAlgorithm,
     left: &[u8; 32],
     right: &[u8; 32],
-) -> Result<[u8; 32], HashNotImplemented> {
+) -> Result<[u8; 32], HashError> {
     match algorithm {
         HashAlgorithm::Sha256 => Ok(hash_nodes(left, right)),
         #[cfg(feature = "blake3")]
         HashAlgorithm::Blake3 => Ok(blake3_hash_nodes(left, right)),
         #[cfg(feature = "poseidon")]
-        HashAlgorithm::Poseidon => Ok(poseidon_hash_nodes(left, right)),
+        HashAlgorithm::Poseidon => Ok(poseidon_hash_nodes(left, right)?),
         #[cfg(feature = "rescue")]
-        HashAlgorithm::Rescue => rescue_hash_nodes(left, right),
+        HashAlgorithm::Rescue => Ok(rescue_hash_nodes(left, right)?),
     }
 }
 
@@ -439,16 +469,50 @@ pub fn poseidon_hash_leaf(data: &[u8]) -> [u8; 32] {
     poseidon_field_to_bytes(acc)
 }
 
+/// Read a canonical field element, or `None` for a number at or above the
+/// BN254 modulus.
+#[cfg(feature = "poseidon")]
+fn poseidon_field_from_bytes(bytes: &[u8; 32]) -> Option<Fr> {
+    let mut limbs = [0u64; 4];
+    for (i, byte) in bytes.iter().enumerate() {
+        let limb = &mut limbs[3 - i / 8];
+        *limb = (*limb << 8) | u64::from(*byte);
+    }
+    Fr::from_bigint(BigInt::new(limbs))
+}
+
 /// Poseidon parent hash of two 32-byte children under the node domain tag.
 ///
-/// Each child is reduced into a BN254 field element (Poseidon outputs already
-/// sit below the modulus, so this round-trips for hashes this function produces).
+/// Both children must be canonical: big-endian numbers below the BN254
+/// modulus, as every Poseidon hash is. A larger number reduces to the same
+/// field element as a real hash, so accepting it would let one tree be written
+/// in more than one way. It is refused instead of reduced.
+///
+/// ```
+/// use merkle_tree::{poseidon_hash_leaf, poseidon_hash_nodes};
+///
+/// let leaf = poseidon_hash_leaf(b"a");
+/// assert!(poseidon_hash_nodes(&leaf, &leaf).is_ok());
+/// assert_eq!(poseidon_hash_nodes(&leaf, &[0xff; 32]).unwrap_err().index, 1);
+/// ```
 #[cfg(feature = "poseidon")]
-pub fn poseidon_hash_nodes(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+pub fn poseidon_hash_nodes(
+    left: &[u8; 32],
+    right: &[u8; 32],
+) -> Result<[u8; 32], NonCanonicalHash> {
+    let child = |bytes: &[u8; 32], index: usize| {
+        poseidon_field_from_bytes(bytes).ok_or(NonCanonicalHash {
+            algorithm: HashAlgorithm::Poseidon.name(),
+            index,
+        })
+    };
+    Ok(poseidon_nodes(child(left, 0)?, child(right, 1)?))
+}
+
+#[cfg(feature = "poseidon")]
+fn poseidon_nodes(left: Fr, right: Fr) -> [u8; 32] {
     let domain = Fr::from(u64::from(POSEIDON_NODE_PREFIX));
-    let left_f = Fr::from_be_bytes_mod_order(left);
-    let right_f = Fr::from_be_bytes_mod_order(right);
-    poseidon_field_to_bytes(poseidon2(domain, left_f, right_f))
+    poseidon_field_to_bytes(poseidon2(domain, left, right))
 }
 
 /// Rescue leaf hash placeholder. Always returns [`HashNotImplemented`].
@@ -738,7 +802,7 @@ mod tests {
             assert_eq!(poseidon.algorithm(), HashAlgorithm::Poseidon);
             assert_eq!(poseidon.leaf(b"abc"), poseidon_hash_leaf(b"abc"));
             let (l, r) = (poseidon.leaf(b"a"), poseidon.leaf(b"b"));
-            assert_eq!(poseidon.nodes(&l, &r), poseidon_hash_nodes(&l, &r));
+            assert_eq!(Ok(poseidon.nodes(&l, &r)), poseidon_hash_nodes(&l, &r));
         }
         #[cfg(feature = "rescue")]
         assert_eq!(
@@ -784,14 +848,14 @@ mod tests {
             poseidon_hash_nodes(&right, &left)
         );
         assert_eq!(
-            hash_nodes_with(HashAlgorithm::Poseidon, &left, &right).expect("poseidon"),
-            poseidon_hash_nodes(&left, &right)
+            hash_nodes_with(HashAlgorithm::Poseidon, &left, &right),
+            poseidon_hash_nodes(&left, &right).map_err(HashError::from)
         );
 
         // Same 32-byte payload must not hash the same as a leaf and as a node.
         let payload = [0x22u8; 32];
         assert_ne!(
-            poseidon_hash_leaf(&payload),
+            Ok(poseidon_hash_leaf(&payload)),
             poseidon_hash_nodes(&payload, &payload)
         );
         assert_ne!(poseidon_hash_leaf(b""), poseidon_hash_leaf(&[0u8]));
@@ -826,12 +890,30 @@ mod tests {
         );
         assert_eq!(
             poseidon_hash_nodes(&left, &right),
-            poseidon_field_to_bytes(expected)
+            Ok(poseidon_field_to_bytes(expected))
         );
-        assert_eq!(
-            Fr::from_be_bytes_mod_order(&poseidon_hash_nodes(&left, &right)),
-            expected
-        );
+    }
+
+    #[cfg(feature = "poseidon")]
+    #[test]
+    fn poseidon_field_bytes_have_one_reading() {
+        let mut modulus = [0u8; 32];
+        modulus.copy_from_slice(&Fr::MODULUS.to_bytes_be());
+        assert_eq!(poseidon_field_from_bytes(&modulus), None);
+        assert_eq!(poseidon_field_from_bytes(&[0xff; 32]), None);
+
+        let mut largest = modulus;
+        largest[31] -= 1;
+        assert_eq!(poseidon_field_from_bytes(&largest), Some(-Fr::from(1u64)));
+        assert_eq!(poseidon_field_from_bytes(&[0; 32]), Some(Fr::from(0u64)));
+
+        // A byte in every limb, so a swapped limb would show.
+        for data in [b"a".as_ref(), b"limbs", b"order"] {
+            let hash = poseidon_hash_leaf(data);
+            let element = poseidon_field_from_bytes(&hash).expect("a hash is canonical");
+            assert_eq!(element, Fr::from_be_bytes_mod_order(&hash));
+            assert_eq!(poseidon_field_to_bytes(element), hash);
+        }
     }
 
     #[cfg(feature = "rescue")]
@@ -850,7 +932,7 @@ mod tests {
         );
         assert_eq!(
             hash_nodes_with(HashAlgorithm::Rescue, &[1u8; 32], &[2u8; 32]).expect_err("stub"),
-            err
+            err.into()
         );
         assert_eq!(HashAlgorithm::Rescue.name(), "rescue");
         assert_eq!(HashAlgorithm::Rescue.to_string(), "rescue");
