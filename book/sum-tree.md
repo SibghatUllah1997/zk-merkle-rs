@@ -254,8 +254,14 @@ assert!(tree.prove_absent(&[1u8; 32]).is_none());
 The cost is 64 more bytes per node, and more to see: each sibling in a proof
 names the ids at both ends of its subtree. That is one more reason to use
 salted ids. The root differs from the plain sum tree's root, so publishing an
-ordered tree means publishing a new commitment. The CLI and the browser
-verifier still use the plain sum tree.
+ordered tree means publishing a new commitment.
+
+`answer(account_id)` returns an `OrderedProof`, whichever of the two proofs fits
+the account. It prints as `key=value` lines and parses back with `str::parse`.
+`verify(account_id, commitment)` also checks that the proof is about that
+account, and returns the root node, whose `sum` is the published total. On the
+command line these are `merkle ordered-build`, `ordered-prove`,
+`ordered-verify` and `ordered-verify-absent`; see the [runbook](runbook.md).
 
 It does not prove that everyone was listed. An account that was left out, or
 that was placed where its path breaks the order, has no inclusion proof, and

@@ -8,7 +8,8 @@ The `merkle` binary is a small demo of the library. It needs the default
 `merkle sum-prove-compact`, `merkle sum-verify-compact`,
 `merkle sum-absent`, `merkle sum-verify-absent`,
 `merkle sum-absent-compact`, `merkle sum-verify-absent-compact`,
-`merkle sum-diff`, and `merkle solvency`.
+`merkle ordered-build`, `merkle ordered-prove`, `merkle ordered-verify`,
+`merkle ordered-verify-absent`, `merkle sum-diff`, and `merkle solvency`.
 
 ```bash
 cargo run --bin merkle -- help
@@ -191,6 +192,34 @@ the flags were given. Verification prints `ok` with `count`, `neighbors`,
 inclusion, two neighbours around a query are not consecutive leaves, an end
 gap skips the first or last leaf, or (with `--count`) the proof claims a
 different tree size.
+
+## Answer a customer from a tree that proves its order
+
+`sum-absent` shows two neighbours and trusts that the tree was sorted. The
+`ordered-*` commands use an [ordered tree](sum-tree.md#ordered-trees), where
+an account that counts in the total cannot be shown as missing.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- ordered-build balances.csv
+cargo run --features merkle_sum --bin merkle -- ordered-prove balances.csv --account <id-hex> > answer.txt
+```
+
+`ordered-build` prints `sum`, `count` and the `commitment` to publish. It is
+not the one `sum-build` prints, and the `sum-*` commands do not accept it.
+The CSV must be strictly sorted. `ordered-prove` writes whichever proof fits
+the account: `kind=ordered` when it is listed, `kind=ordered-absent` when it is
+not.
+
+```bash
+cargo run --features merkle_sum --bin merkle -- ordered-verify answer.txt --account <id-hex> --commitment <n:hex>
+cargo run --features merkle_sum --bin merkle -- ordered-verify-absent answer.txt --account <id-hex> --commitment <n:hex>
+```
+
+The first passes only when the account is listed, the second only when it is
+missing, so a script that looks at nothing but the exit code cannot mix them
+up. Both need your own account id, because a proof about somebody else is valid
+too. They print `ok`, the account, its `amount` or `absent`, and the total and
+count that the commitment stands for.
 
 ## Compare two liabilities snapshots
 

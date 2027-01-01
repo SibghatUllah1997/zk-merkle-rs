@@ -64,6 +64,8 @@ use crate::sum::{
     expected_sides, first_sorted_error, AccountId, SumBuildError, SumLeaf, SumOverflow,
 };
 
+pub use crate::ordered_text::OrderedProof;
+
 /// Domain tag for a leaf hash (`0x33`).
 pub const ORDERED_LEAF_PREFIX: u8 = 0x33;
 
@@ -234,6 +236,8 @@ pub enum OrderedProofError {
     NotAbsent,
     /// The rebuilt root is not the published one.
     CommitmentMismatch,
+    /// The proof is about an account other than the one that was asked for.
+    WrongAccount,
 }
 
 impl core::fmt::Display for OrderedProofError {
@@ -254,6 +258,7 @@ impl core::fmt::Display for OrderedProofError {
             Self::Overflow(err) => write!(f, "{err}"),
             Self::NotAbsent => write!(f, "the account id is not in the gap this proof opens"),
             Self::CommitmentMismatch => write!(f, "rebuilt root does not match the commitment"),
+            Self::WrongAccount => write!(f, "the proof is about another account"),
         }
     }
 }
@@ -302,6 +307,18 @@ impl OrderedInclusionProof {
         leaf: &SumLeaf,
         commitment: &OrderedCommitment,
     ) -> Result<(), OrderedProofError> {
+        self.open(leaf, commitment).map(|_| ())
+    }
+
+    /// Like [`Self::verify`], returning the root node that the proof rebuilt.
+    ///
+    /// It is the published one, so its `sum` is the total that this leaf's
+    /// amount counts toward.
+    pub fn open(
+        &self,
+        leaf: &SumLeaf,
+        commitment: &OrderedCommitment,
+    ) -> Result<OrderedNode, OrderedProofError> {
         if self.leaf_count as u64 != commitment.leaf_count {
             return Err(OrderedProofError::CountMismatch {
                 claimed: self.leaf_count,
@@ -332,7 +349,7 @@ impl OrderedInclusionProof {
         if !commitment.opens_to(&node) {
             return Err(OrderedProofError::CommitmentMismatch);
         }
-        Ok(())
+        Ok(node)
     }
 }
 
@@ -380,6 +397,11 @@ impl OrderedAbsenceProof {
     /// Compare `query` with your own account id as well. A proof for someone
     /// else's id verifies too.
     pub fn verify(&self, commitment: &OrderedCommitment) -> Result<(), OrderedProofError> {
+        self.open(commitment).map(|_| ())
+    }
+
+    /// Like [`Self::verify`], returning the root node that the proof rebuilt.
+    pub fn open(&self, commitment: &OrderedCommitment) -> Result<OrderedNode, OrderedProofError> {
         let root = match &self.gap {
             OrderedGap::Outside { root } => {
                 if root.first > root.last {
@@ -404,7 +426,7 @@ impl OrderedAbsenceProof {
         if !commitment.opens_to(&root) {
             return Err(OrderedProofError::CommitmentMismatch);
         }
-        Ok(())
+        Ok(root)
     }
 }
 
@@ -521,6 +543,17 @@ impl OrderedSumTree {
         self.search(account_id)
             .ok()
             .and_then(|index| self.prove(index))
+    }
+
+    /// Whichever proof fits `account_id`, or `None` when the tree is empty.
+    pub fn answer(&self, account_id: &AccountId) -> Option<OrderedProof> {
+        if let Ok(index) = self.search(account_id) {
+            return Some(OrderedProof::Listed {
+                leaf: self.leaves[index],
+                proof: self.prove(index)?,
+            });
+        }
+        self.prove_absent(account_id).map(OrderedProof::Missing)
     }
 
     /// Absence proof for `account_id`, or `None` if it is listed or the tree

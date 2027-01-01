@@ -148,6 +148,25 @@ pub enum Command {
         path: String,
         against: SumAgainst,
     },
+    /// Build a sum tree that proves its account order from a sorted CSV.
+    OrderedBuild {
+        path: String,
+    },
+    /// Export the ordered-tree proof for one account, listed or missing.
+    OrderedProve {
+        path: String,
+        account: [u8; 32],
+    },
+    /// Check an ordered-tree proof. It has to be about `account` and has to
+    /// give the answer that was asked for.
+    OrderedVerify {
+        path: String,
+        account: [u8; 32],
+        /// `<leaf count>:<digest>` as published by `ordered-build`.
+        commitment: (u64, [u8; 32]),
+        /// `true` to check that the account is missing.
+        absent: bool,
+    },
     /// Compare a published root and total with a liabilities snapshot CSV.
     Solvency {
         path: String,
@@ -181,6 +200,13 @@ pub enum CliError {
     AccountNotFound(String),
     /// The account is present; `sum-absent` only proves a missing id.
     AccountPresent(String),
+    /// An ordered-tree proof is valid but shows the opposite of what was asked.
+    OppositeAnswer {
+        /// Account the proof is about.
+        account: String,
+        /// Whether the proof shows that the account is listed.
+        listed: bool,
+    },
     /// The solvency report found a mismatch; the payload is the full report.
     SolvencyMismatch(String),
     /// A `sum-diff` went past one of its `--max-*` limits. Holds
@@ -198,6 +224,8 @@ pub enum CliError {
     SumBuild(crate::sum::SumBuildError),
     #[cfg(feature = "merkle_sum")]
     Absence(crate::sum::AbsenceError),
+    #[cfg(feature = "merkle_sum")]
+    Ordered(crate::ordered::OrderedProofError),
     #[cfg(feature = "merkle_sum")]
     SumDiff(crate::sum::SumDiffError),
 }
@@ -230,6 +258,17 @@ impl std::fmt::Display for CliError {
             CliError::AccountPresent(id) => {
                 write!(f, "account {id} is in the CSV; use sum-prove for inclusion")
             }
+            CliError::OppositeAnswer { account, listed } => {
+                let (shown, command) = if *listed {
+                    ("listed", "ordered-verify")
+                } else {
+                    ("missing", "ordered-verify-absent")
+                };
+                write!(
+                    f,
+                    "the proof is valid, but it shows that account {account} is {shown}; check that with {command}"
+                )
+            }
             CliError::SolvencyMismatch(report) => write!(f, "{}", report.trim_end()),
             CliError::SumDiffLimits(report) => write!(f, "{}", report.trim_end()),
             #[cfg(feature = "merkle_sum")]
@@ -244,6 +283,8 @@ impl std::fmt::Display for CliError {
             CliError::SumBuild(err) => write!(f, "{err}"),
             #[cfg(feature = "merkle_sum")]
             CliError::Absence(err) => write!(f, "verification failed: {err}"),
+            #[cfg(feature = "merkle_sum")]
+            CliError::Ordered(err) => write!(f, "verification failed: {err}"),
             #[cfg(feature = "merkle_sum")]
             CliError::SumDiff(err) => write!(f, "{err}"),
         }
@@ -268,6 +309,8 @@ impl std::error::Error for CliError {
             CliError::SumBuild(crate::sum::SumBuildError::Overflow(err)) => Some(err),
             #[cfg(feature = "merkle_sum")]
             CliError::Absence(err) => Some(err),
+            #[cfg(feature = "merkle_sum")]
+            CliError::Ordered(err) => Some(err),
             #[cfg(feature = "merkle_sum")]
             CliError::SumDiff(err) => Some(err),
             _ => None,
@@ -324,6 +367,10 @@ pub fn usage() -> &'static str {
         "    merkle sum-absent-compact <csv-file> --account <hex> [--account <hex>]...\n",
         "    merkle sum-verify-absent-compact <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify-absent-compact <proof-file> --root <hex> --sum <total> [--count <n>]\n",
+        "    merkle ordered-build <csv-file>\n",
+        "    merkle ordered-prove <csv-file> --account <hex>\n",
+        "    merkle ordered-verify <proof-file> --account <hex> --commitment <n:hex>\n",
+        "    merkle ordered-verify-absent <proof-file> --account <hex> --commitment <n:hex>\n",
         "    merkle solvency <csv-file> --root <hex> --sum <total> [--reserves <amount>]\n",
         "    merkle help\n\n",
         "Leaves are UTF-8 strings. Proof steps are comma-separated L:/R: hex tokens.\n",
@@ -346,6 +393,9 @@ pub fn usage() -> &'static str {
         "sum-absent-many prints independent absence proofs for several missing ids; sum-verify-absent-many checks that bundle against one root.\n",
         "sum-prove-compact prints a compact inclusion proof that stores each unique sibling once; sum-verify-compact checks it against one root.\n",
         "sum-absent-compact prints one absence proof for several missing ids that stores each shared neighbour sibling once; sum-verify-absent-compact checks it against one root.\n",
+        "sum-absent trusts the publisher to have sorted the tree. The ordered-* commands use a tree that proves its own order, so an account in the total cannot be shown as missing.\n",
+        "ordered-build needs a strictly sorted CSV and prints its own commitment, which the sum-* commands do not accept.\n",
+        "ordered-prove prints the proof that fits the account, listed or missing. ordered-verify passes only when it is listed, ordered-verify-absent only when it is missing.\n",
         "solvency rebuilds the tree from your own liabilities CSV and compares it with the published root and sum."
     )
 }
@@ -380,6 +430,19 @@ where
         "sum-verify-compact" => parse_sum_verify_compact(args),
         "sum-absent-compact" => parse_sum_absent_compact(args),
         "sum-verify-absent-compact" => parse_sum_verify_absent_compact(args),
+        "ordered-build" => match parse_file_and_flags(args, "ordered-build", &[])? {
+            None => Ok(Command::Help),
+            Some((path, _)) => Ok(Command::OrderedBuild { path }),
+        },
+        "ordered-prove" => match parse_file_and_flags(args, "ordered-prove", &["--account"])? {
+            None => Ok(Command::Help),
+            Some((path, values)) => Ok(Command::OrderedProve {
+                path,
+                account: parse_account(&values[0])?,
+            }),
+        },
+        "ordered-verify" => parse_ordered_verify(args, "ordered-verify", false),
+        "ordered-verify-absent" => parse_ordered_verify(args, "ordered-verify-absent", true),
         "solvency" => parse_solvency(args),
         other => Err(CliError::UnknownCommand(String::from(other))),
     }
@@ -541,6 +604,35 @@ where
         leaf,
         steps: steps.unwrap_or_default(),
         against,
+    })
+}
+
+fn parse_account(value: &Option<String>) -> Result<[u8; 32], CliError> {
+    let account = value
+        .as_deref()
+        .ok_or(CliError::MissingValue("--account"))?;
+    crate::try_from_hex32(account).map_err(CliError::Hex)
+}
+
+fn parse_ordered_verify<I, S>(args: I, command: &str, absent: bool) -> Result<Command, CliError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let flags = &["--account", "--commitment"];
+    let (path, values) = match parse_file_and_flags(args, command, flags)? {
+        None => return Ok(Command::Help),
+        Some(parsed) => parsed,
+    };
+    let commitment = values[1]
+        .as_deref()
+        .ok_or(CliError::MissingValue("--commitment"))?;
+    let commitment = parse_commitment(commitment)?;
+    Ok(Command::OrderedVerify {
+        path,
+        account: parse_account(&values[0])?,
+        commitment: (commitment.leaf_count, commitment.digest),
+        absent,
     })
 }
 
@@ -1313,6 +1405,14 @@ pub fn run(command: Command) -> Result<String, CliError> {
         Command::SumVerifyAbsentCompact { path, against } => {
             run_sum_verify_absent_compact(&path, &against)
         }
+        Command::OrderedBuild { path } => run_ordered_build(&path),
+        Command::OrderedProve { path, account } => run_ordered_prove(&path, &account),
+        Command::OrderedVerify {
+            path,
+            account,
+            commitment,
+            absent,
+        } => run_ordered_verify(&path, &account, commitment, absent),
         Command::Solvency {
             path,
             root,
@@ -1544,6 +1644,82 @@ fn run_sum_verify_absent(path: &str, against: &SumAgainst) -> Result<String, Cli
             "{}\naccount={}\nabsent\n",
             sum_ok_line(against),
             crate::to_hex32(&proof.query)
+        ))
+    }
+}
+
+#[cfg(feature = "merkle_sum")]
+fn read_ordered_tree(path: &str) -> Result<crate::ordered::OrderedSumTree, CliError> {
+    let leaves = crate::sum::parse_sum_csv(&read_file(path)?).map_err(CliError::SumCsv)?;
+    crate::ordered::OrderedSumTree::from_sorted_leaves(leaves).map_err(CliError::SumBuild)
+}
+
+fn run_ordered_build(path: &str) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = path;
+        Err(needs_merkle_sum("ordered-build"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        let tree = read_ordered_tree(path)?;
+        let total = tree.root_node().expect("the CSV is not empty").sum;
+        let commitment = tree.commitment().expect("the CSV is not empty");
+        Ok(format!(
+            "sum={total}\ncount={}\ncommitment={commitment}\n",
+            tree.len()
+        ))
+    }
+}
+
+fn run_ordered_prove(path: &str, account: &[u8; 32]) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = (path, account);
+        Err(needs_merkle_sum("ordered-prove"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        let tree = read_ordered_tree(path)?;
+        let proof = tree.answer(account).expect("the CSV is not empty");
+        Ok(proof.to_string())
+    }
+}
+
+fn run_ordered_verify(
+    path: &str,
+    account: &[u8; 32],
+    (leaf_count, digest): (u64, [u8; 32]),
+    absent: bool,
+) -> Result<String, CliError> {
+    #[cfg(not(feature = "merkle_sum"))]
+    {
+        let _ = (path, account, leaf_count, digest, absent);
+        Err(needs_merkle_sum("ordered-verify"))
+    }
+    #[cfg(feature = "merkle_sum")]
+    {
+        use crate::ordered::{OrderedCommitment, OrderedProof};
+
+        let proof: OrderedProof = read_file(path)?.parse().map_err(CliError::SumProofText)?;
+        let published = OrderedCommitment { digest, leaf_count };
+        let root = proof
+            .verify(account, &published)
+            .map_err(CliError::Ordered)?;
+        let id = crate::to_hex32(account);
+        let answer = match (proof.amount(), absent) {
+            (Some(amount), false) => format!("amount={amount}"),
+            (None, true) => String::from("absent"),
+            (amount, _) => {
+                return Err(CliError::OppositeAnswer {
+                    account: id,
+                    listed: amount.is_some(),
+                })
+            }
+        };
+        Ok(format!(
+            "ok\naccount={id}\n{answer}\nsum={}\ncount={leaf_count}\n",
+            root.sum
         ))
     }
 }

@@ -1601,6 +1601,10 @@ pub enum SumProofTextError {
     Missing(&'static str),
     /// A key that may appear only once appeared twice.
     Duplicate(&'static str),
+    /// A key that does not belong in this kind of proof.
+    Misplaced(&'static str),
+    /// `kind=` names a proof this format does not know.
+    UnknownKind(String),
 }
 
 impl core::fmt::Display for SumProofTextError {
@@ -1611,6 +1615,12 @@ impl core::fmt::Display for SumProofTextError {
             }
             SumProofTextError::Missing(key) => write!(f, "proof is missing {key}="),
             SumProofTextError::Duplicate(key) => write!(f, "proof repeats {key}="),
+            SumProofTextError::Misplaced(key) => {
+                write!(f, "{key}= does not belong in this kind of proof")
+            }
+            SumProofTextError::UnknownKind(kind) => {
+                write!(f, "kind={kind} is not an ordered-tree proof")
+            }
         }
     }
 }
@@ -1687,7 +1697,12 @@ fn parse_sum_step(value: &str) -> Result<SumProofStep, String> {
     })
 }
 
-fn set_once<T>(slot: &mut Option<T>, value: T, key: &'static str) -> Result<(), SumProofTextError> {
+/// Fill a key that may appear only once.
+pub(crate) fn set_once<T>(
+    slot: &mut Option<T>,
+    value: T,
+    key: &'static str,
+) -> Result<(), SumProofTextError> {
     if slot.is_some() {
         return Err(SumProofTextError::Duplicate(key));
     }

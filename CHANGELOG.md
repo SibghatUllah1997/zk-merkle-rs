@@ -4,6 +4,8 @@
 
 - A Poseidon proof could be written in several ways. Any hash in it still verified after adding the BN254 modulus, because the hasher reduced its inputs. Proofs now verify only with canonical hashes: single, naive and compact, leaf hashes and siblings. Roots and honest proofs do not change.
 - **Breaking:** `poseidon_hash_nodes` returns a `Result`, and `hash_nodes_with` and `try_from_hashed_leaves_with` fail with the new `HashError`. `append_hashed` and `extend_hashed` return a `Result` too. They only fail on a Poseidon tree, and then the tree is left as it was. `NonCanonicalHash` names the position of the bad hash.
+- The ordered sum tree works from the command line. `merkle ordered-prove` writes the proof that fits an account, listed or missing. `ordered-verify` passes only for a listed account and `ordered-verify-absent` only for a missing one. Both take your account id, so a valid proof about someone else fails.
+- `ordered::OrderedProof` holds either proof and has a text form. `open` on the ordered proofs returns the root node, so a customer also sees the total that their balance counts toward. `OrderedProofError` gains `WrongAccount`, and `SumProofTextError` gains `Misplaced` and `UnknownKind`.
 
 ## 2026-12-30
 

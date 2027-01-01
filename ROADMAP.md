@@ -168,4 +168,5 @@ short name is the safe one, and anything weaker says so in its name.
 96. [ ] Keep the amount private in the range proof, and bind it to a sum-tree leaf
 97. [ ] Replace the separate `sum-diff` limit flags with one `--limit name=value`
 98. [ ] Build with the oldest supported Rust in CI
-99. [ ] Use the ordered tree for absence proofs in the CLI and the browser verifier
+99. [x] Build, prove and check the ordered tree from the CLI, with one file that answers either way (2027-01-01)
+100. [ ] Check those files in the browser verifier

@@ -97,6 +97,8 @@ pub mod log;
 /// Merkle sum tree whose hashes show that the account ids are in order.
 #[cfg(feature = "merkle_sum")]
 pub mod ordered;
+#[cfg(feature = "merkle_sum")]
+mod ordered_text;
 /// Inclusion proofs, compact L/R step encoding, and multi-leaf proofs.
 pub mod proof;
 /// 64-bit Halo 2 range-check circuit for proof-of-reserves amounts.
@@ -137,7 +139,7 @@ pub use log::{LogCheckpoint, MerkleLog};
 #[cfg(feature = "merkle_sum")]
 pub use ordered::{
     hash_ordered_nodes, OrderedAbsenceProof, OrderedCommitment, OrderedGap, OrderedInclusionProof,
-    OrderedNode, OrderedProofError, OrderedProofStep, OrderedSumTree,
+    OrderedNode, OrderedProof, OrderedProofError, OrderedProofStep, OrderedSumTree,
 };
 pub use proof::{
     parse_proof_steps, proof_depth, verify_inclusion, verify_inclusion_compact,

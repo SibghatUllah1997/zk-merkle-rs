@@ -22,7 +22,7 @@ Fast, tiny, no_std-friendly SHA-256 Merkle tree with inclusion proofs and a clea
 - no_std: works without `std` (uses `alloc`) via feature flags
 - BLAKE3: the `blake3` feature adds `BLAKE3(0x00 || data)` / `BLAKE3(0x01 || l || r)` trees via `MerkleTree::try_from_leaves_with(HashAlgorithm::Blake3, ..)` and `verify_with`
 - Merkle sum tree: the `merkle_sum` feature adds `MerkleSumTree::from_leaves`, `from_unique_leaves`, `from_sorted_leaves`, `root() -> (hash, total)`, `commitment()` / `commit_sum_root` (`0x32`) so a published wrap pins the leaf count, inclusion proofs, `prove_many` for several accounts at once, and `prove_absent` for a missing account id, plus `parse_sum_csv` / `merkle sum-build` for account-amount CSV, `merkle sum-prove` / `sum-verify` for per-account proofs, `merkle sum-prove-many` / `sum-verify-many` for a bundle, `merkle sum-absent` / `sum-verify-absent` for non-inclusion, `merkle solvency` to compare a published root and total with your own liabilities snapshot, built on `SumLeaf` / `SumNode` with `SHA-256(0x30 || id || amount)` leaves and sum-committing `0x31` parents
-- Ordered sum tree: `OrderedSumTree` also hashes the range of account ids under every node, so an account cannot be proved both listed and missing, even by a publisher who did not sort the leaves
+- Ordered sum tree: `OrderedSumTree` also hashes the range of account ids under every node, so an account cannot be proved both listed and missing, even by a publisher who did not sort the leaves. `merkle ordered-build`, `ordered-prove`, `ordered-verify` and `ordered-verify-absent` use it from the command line
 - Range proofs: the `zk-range` feature adds a Halo 2 circuit that proves `0 <= amount < 2^64`, with `generate_range_proof` / `verify_range_proof`
 - Browser verifier: the `wasm` feature exposes `verifySumProof` / `verifySumAbsent` / `verifyInclusionProof` via wasm-bindgen (and `verifyRangeProof` with `zk-range`); they take a printed `n:hex` commitment (and an index for the plain tree); `demo/index.html` is a static page that calls them (see `book/wasm.md`)
 - Poseidon: the `poseidon` feature hashes with circom-compatible BN254 Poseidon (`0x10`/`0x11` domain tags) via `try_from_leaves_with(HashAlgorithm::Poseidon, ..)`
@@ -66,6 +66,7 @@ cargo run --features merkle_sum --bin merkle -- sum-prove-many balances.csv --ac
 cargo run --features merkle_sum --bin merkle -- sum-verify-many multi.txt --commitment <n:hex>
 cargo run --features merkle_sum --bin merkle -- sum-absent balances.csv --account <id-hex> > absent.txt
 cargo run --features merkle_sum --bin merkle -- sum-verify-absent absent.txt --commitment <n:hex>
+cargo run --features merkle_sum --bin merkle -- ordered-prove balances.csv --account <id-hex> > answer.txt
 cargo run --features merkle_sum --bin merkle -- solvency liabilities.csv --root <root-hex> --sum <total> --reserves <amount>
 ```
 
