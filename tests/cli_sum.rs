@@ -708,10 +708,10 @@ fn sum_diff_within_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-removed",
-            "1",
-            "--max-net-decrease",
-            "40",
+            "--limit",
+            "removed=1",
+            "--limit",
+            "net-decrease=40",
         ])
         .output()
         .expect("run merkle");
@@ -736,10 +736,10 @@ fn sum_diff_past_a_limit_exits_one_and_names_each_limit() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-removed",
-            "0",
-            "--max-net-decrease",
-            "50",
+            "--limit",
+            "removed=0",
+            "--limit",
+            "net-decrease=50",
         ])
         .output()
         .expect("run merkle");
@@ -757,15 +757,6 @@ fn sum_diff_past_a_limit_exits_one_and_names_each_limit() {
         stderr.contains("limit_exceeded=total fell by 80, limit is 50"),
         "{stderr}"
     );
-}
-
-#[test]
-fn sum_diff_rejects_a_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-removed", "many"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]
@@ -830,8 +821,8 @@ fn sum_diff_summary_still_fails_on_a_limit() {
             old.to_str().unwrap(),
             new.to_str().unwrap(),
             "--summary",
-            "--max-removed",
-            "0",
+            "--limit",
+            "removed=0",
         ])
         .output()
         .expect("run merkle");
@@ -860,10 +851,10 @@ fn sum_diff_within_growth_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added",
-            "1",
-            "--max-net-increase",
-            "5",
+            "--limit",
+            "added=1",
+            "--limit",
+            "net-increase=5",
         ])
         .output()
         .expect("run merkle");
@@ -891,10 +882,10 @@ fn sum_diff_past_a_growth_limit_exits_one_and_names_each_limit() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added",
-            "1",
-            "--max-net-increase",
-            "60",
+            "--limit",
+            "added=1",
+            "--limit",
+            "net-increase=60",
         ])
         .output()
         .expect("run merkle");
@@ -927,8 +918,8 @@ fn sum_diff_growth_limits_follow_the_summary_line() {
             old.to_str().unwrap(),
             new.to_str().unwrap(),
             "--summary",
-            "--max-net-increase",
-            "50",
+            "--limit",
+            "net-increase=50",
         ])
         .output()
         .expect("run merkle");
@@ -954,10 +945,10 @@ fn sum_diff_growth_limits_ignore_a_shrinking_snapshot() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added",
-            "0",
-            "--max-net-increase",
-            "0",
+            "--limit",
+            "added=0",
+            "--limit",
+            "net-increase=0",
         ])
         .output()
         .expect("run merkle");
@@ -968,17 +959,6 @@ fn sum_diff_growth_limits_ignore_a_shrinking_snapshot() {
         "stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-#[test]
-fn sum_diff_rejects_a_growth_limit_that_is_not_a_number() {
-    for flag in ["--max-added", "--max-net-increase"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
 }
 
 #[test]
@@ -996,8 +976,8 @@ fn sum_diff_within_the_account_change_limit_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-account-change",
-            "40",
+            "--limit",
+            "account-change=40",
         ])
         .output()
         .expect("run merkle");
@@ -1026,10 +1006,10 @@ fn sum_diff_past_the_account_change_limit_fails_even_when_the_total_is_flat() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-account-change",
-            "50",
-            "--max-net-decrease",
-            "0",
+            "--limit",
+            "account-change=50",
+            "--limit",
+            "net-decrease=0",
         ])
         .output()
         .expect("run merkle");
@@ -1057,8 +1037,8 @@ fn sum_diff_account_change_limit_follows_the_summary_line() {
             old.to_str().unwrap(),
             new.to_str().unwrap(),
             "--summary",
-            "--max-account-change",
-            "100",
+            "--limit",
+            "account-change=100",
         ])
         .output()
         .expect("run merkle");
@@ -1088,8 +1068,8 @@ fn sum_diff_account_change_limit_ignores_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-account-change",
-            "0",
+            "--limit",
+            "account-change=0",
         ])
         .output()
         .expect("run merkle");
@@ -1100,15 +1080,6 @@ fn sum_diff_account_change_limit_ignores_added_and_removed_accounts() {
         "stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-#[test]
-fn sum_diff_rejects_an_account_change_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-account-change", "lots"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]
@@ -1178,8 +1149,8 @@ fn sum_diff_directions_comes_before_limit_lines_and_still_fails() {
             new.to_str().unwrap(),
             "--summary",
             "--directions",
-            "--max-account-change",
-            "50",
+            "--limit",
+            "account-change=50",
         ])
         .output()
         .expect("run merkle");
@@ -1275,8 +1246,8 @@ fn sum_diff_flows_comes_after_directions_and_before_limits() {
             "--summary",
             "--directions",
             "--flows",
-            "--max-account-change",
-            "50",
+            "--limit",
+            "account-change=50",
         ])
         .output()
         .expect("run merkle");
@@ -1320,10 +1291,10 @@ fn sum_diff_within_flow_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "60",
-            "--max-outflow",
-            "60",
+            "--limit",
+            "inflow=60",
+            "--limit",
+            "outflow=60",
         ])
         .output()
         .expect("run merkle");
@@ -1352,12 +1323,12 @@ fn sum_diff_past_a_flow_limit_fails_even_when_the_total_is_flat() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "50",
-            "--max-outflow",
-            "50",
-            "--max-net-decrease",
-            "0",
+            "--limit",
+            "inflow=50",
+            "--limit",
+            "outflow=50",
+            "--limit",
+            "net-decrease=0",
         ])
         .output()
         .expect("run merkle");
@@ -1388,8 +1359,8 @@ fn sum_diff_flow_limits_follow_the_summary_line() {
             old.to_str().unwrap(),
             new.to_str().unwrap(),
             "--summary",
-            "--max-inflow",
-            "100",
+            "--limit",
+            "inflow=100",
         ])
         .output()
         .expect("run merkle");
@@ -1412,10 +1383,10 @@ fn sum_diff_flow_limits_ignore_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "0",
-            "--max-outflow",
-            "0",
+            "--limit",
+            "inflow=0",
+            "--limit",
+            "outflow=0",
         ])
         .output()
         .expect("run merkle");
@@ -1443,10 +1414,10 @@ fn sum_diff_flow_limits_catch_many_small_moves() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-account-change",
-            "10",
-            "--max-inflow",
-            "20",
+            "--limit",
+            "account-change=10",
+            "--limit",
+            "inflow=20",
         ])
         .output()
         .expect("run merkle");
@@ -1459,17 +1430,6 @@ fn sum_diff_flow_limits_catch_many_small_moves() {
         "{stderr}"
     );
     assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
-}
-
-#[test]
-fn sum_diff_rejects_a_flow_limit_that_is_not_a_number() {
-    for flag in ["--max-inflow", "--max-outflow"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
 }
 
 #[test]
@@ -1543,8 +1503,8 @@ fn sum_diff_churn_comes_after_flows_and_before_limits() {
             "--summary",
             "--flows",
             "--churn",
-            "--max-removed",
-            "0",
+            "--limit",
+            "removed=0",
         ])
         .output()
         .expect("run merkle");
@@ -1679,8 +1639,8 @@ fn sum_diff_largest_churn_comes_after_churn_and_before_limits() {
             "--summary",
             "--churn",
             "--largest-churn",
-            "--max-removed",
-            "0",
+            "--limit",
+            "removed=0",
         ])
         .output()
         .expect("run merkle");
@@ -1839,8 +1799,8 @@ fn sum_diff_largest_flows_comes_after_largest_churn_and_before_limits() {
             "--summary",
             "--largest-churn",
             "--largest-flows",
-            "--max-account-change",
-            "50",
+            "--limit",
+            "account-change=50",
         ])
         .output()
         .expect("run merkle");
@@ -1925,10 +1885,10 @@ fn sum_diff_within_churn_amount_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "50",
-            "--max-removed-amount",
-            "40",
+            "--limit",
+            "added-amount=50",
+            "--limit",
+            "removed-amount=40",
         ])
         .output()
         .expect("run merkle");
@@ -1957,16 +1917,16 @@ fn sum_diff_past_a_churn_amount_limit_fails_even_when_the_total_is_flat() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "500",
-            "--max-removed-amount",
-            "500",
-            "--max-inflow",
-            "0",
-            "--max-outflow",
-            "0",
-            "--max-net-decrease",
-            "0",
+            "--limit",
+            "added-amount=500",
+            "--limit",
+            "removed-amount=500",
+            "--limit",
+            "inflow=0",
+            "--limit",
+            "outflow=0",
+            "--limit",
+            "net-decrease=0",
         ])
         .output()
         .expect("run merkle");
@@ -1998,8 +1958,8 @@ fn sum_diff_churn_amount_limits_follow_the_summary_and_churn_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--churn",
-            "--max-added-amount",
-            "5",
+            "--limit",
+            "added-amount=5",
         ])
         .output()
         .expect("run merkle");
@@ -2028,10 +1988,10 @@ fn sum_diff_churn_amount_limits_ignore_changed_balances() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "0",
-            "--max-removed-amount",
-            "0",
+            "--limit",
+            "added-amount=0",
+            "--limit",
+            "removed-amount=0",
         ])
         .output()
         .expect("run merkle");
@@ -2056,10 +2016,10 @@ fn sum_diff_churn_amount_limits_catch_many_small_opens() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added",
-            "3",
-            "--max-added-amount",
-            "15",
+            "--limit",
+            "added=3",
+            "--limit",
+            "added-amount=15",
         ])
         .output()
         .expect("run merkle");
@@ -2072,26 +2032,6 @@ fn sum_diff_churn_amount_limits_catch_many_small_opens() {
         "{stderr}"
     );
     assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
-}
-
-#[test]
-fn sum_diff_rejects_a_churn_amount_limit_that_is_not_a_number() {
-    for flag in ["--max-added-amount", "--max-removed-amount"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
-}
-
-#[test]
-fn help_mentions_churn_amount_limits() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-added-amount"));
-    assert!(text.contains("--max-removed-amount"));
 }
 
 #[test]
@@ -2109,10 +2049,10 @@ fn sum_diff_within_per_account_churn_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-account",
-            "50",
-            "--max-removed-account",
-            "40",
+            "--limit",
+            "added-account=50",
+            "--limit",
+            "removed-account=40",
         ])
         .output()
         .expect("run merkle");
@@ -2138,10 +2078,10 @@ fn sum_diff_past_a_per_account_churn_limit_fails_even_when_the_totals_pass() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "20",
-            "--max-added-account",
-            "10",
+            "--limit",
+            "added-amount=20",
+            "--limit",
+            "added-account=10",
         ])
         .output()
         .expect("run merkle");
@@ -2171,8 +2111,8 @@ fn sum_diff_per_account_churn_limits_follow_the_summary_and_churn_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--churn",
-            "--max-added-account",
-            "5",
+            "--limit",
+            "added-account=5",
         ])
         .output()
         .expect("run merkle");
@@ -2204,10 +2144,10 @@ fn sum_diff_per_account_churn_limits_ignore_changed_balances() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-account",
-            "0",
-            "--max-removed-account",
-            "0",
+            "--limit",
+            "added-account=0",
+            "--limit",
+            "removed-account=0",
         ])
         .output()
         .expect("run merkle");
@@ -2235,14 +2175,14 @@ fn sum_diff_per_account_churn_limits_catch_a_flat_replacement() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-account",
-            "500",
-            "--max-removed-account",
-            "500",
-            "--max-added-amount",
-            "1000",
-            "--max-removed-amount",
-            "1000",
+            "--limit",
+            "added-account=500",
+            "--limit",
+            "removed-account=500",
+            "--limit",
+            "added-amount=1000",
+            "--limit",
+            "removed-amount=1000",
         ])
         .output()
         .expect("run merkle");
@@ -2268,26 +2208,6 @@ fn sum_diff_per_account_churn_limits_catch_a_flat_replacement() {
 }
 
 #[test]
-fn sum_diff_rejects_a_per_account_churn_limit_that_is_not_a_number() {
-    for flag in ["--max-added-account", "--max-removed-account"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
-}
-
-#[test]
-fn help_mentions_per_account_churn_limits() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-added-account"));
-    assert!(text.contains("--max-removed-account"));
-}
-
-#[test]
 fn sum_diff_within_directional_account_limits_prints_the_diff_and_succeeds() {
     let old = write_pairs(
         "zk-merkle-cli-sum-diff-dirlim-ok-old.csv",
@@ -2302,10 +2222,10 @@ fn sum_diff_within_directional_account_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increase",
-            "50",
-            "--max-decrease",
-            "50",
+            "--limit",
+            "increase=50",
+            "--limit",
+            "decrease=50",
         ])
         .output()
         .expect("run merkle");
@@ -2334,10 +2254,10 @@ fn sum_diff_past_a_directional_account_limit_fails_even_when_the_totals_pass() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "20",
-            "--max-increase",
-            "10",
+            "--limit",
+            "inflow=20",
+            "--limit",
+            "increase=10",
         ])
         .output()
         .expect("run merkle");
@@ -2373,8 +2293,8 @@ fn sum_diff_directional_account_limits_follow_the_summary_and_largest_flows_line
             new.to_str().unwrap(),
             "--summary",
             "--largest-flows",
-            "--max-increase",
-            "50",
+            "--limit",
+            "increase=50",
         ])
         .output()
         .expect("run merkle");
@@ -2401,10 +2321,10 @@ fn sum_diff_directional_account_limits_ignore_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increase",
-            "0",
-            "--max-decrease",
-            "0",
+            "--limit",
+            "increase=0",
+            "--limit",
+            "decrease=0",
         ])
         .output()
         .expect("run merkle");
@@ -2432,14 +2352,14 @@ fn sum_diff_directional_account_limits_catch_a_flat_swap() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increase",
-            "50",
-            "--max-decrease",
-            "50",
-            "--max-inflow",
-            "90",
-            "--max-outflow",
-            "90",
+            "--limit",
+            "increase=50",
+            "--limit",
+            "decrease=50",
+            "--limit",
+            "inflow=90",
+            "--limit",
+            "outflow=90",
         ])
         .output()
         .expect("run merkle");
@@ -2465,26 +2385,6 @@ fn sum_diff_directional_account_limits_catch_a_flat_swap() {
 }
 
 #[test]
-fn sum_diff_rejects_a_directional_account_limit_that_is_not_a_number() {
-    for flag in ["--max-increase", "--max-decrease"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
-}
-
-#[test]
-fn help_mentions_directional_account_limits() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-increase"));
-    assert!(text.contains("--max-decrease"));
-}
-
-#[test]
 fn sum_diff_within_direction_count_limits_prints_the_diff_and_succeeds() {
     let old = write_pairs(
         "zk-merkle-cli-sum-diff-dircount-ok-old.csv",
@@ -2499,10 +2399,10 @@ fn sum_diff_within_direction_count_limits_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increased",
-            "2",
-            "--max-decreased",
-            "1",
+            "--limit",
+            "increased=2",
+            "--limit",
+            "decreased=1",
         ])
         .output()
         .expect("run merkle");
@@ -2531,12 +2431,12 @@ fn sum_diff_past_a_direction_count_limit_fails_even_when_each_move_passes() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "10",
-            "--max-increase",
-            "10",
-            "--max-increased",
-            "2",
+            "--limit",
+            "inflow=10",
+            "--limit",
+            "increase=10",
+            "--limit",
+            "increased=2",
         ])
         .output()
         .expect("run merkle");
@@ -2569,8 +2469,8 @@ fn sum_diff_direction_count_limits_follow_the_summary_and_directions_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--directions",
-            "--max-increased",
-            "1",
+            "--limit",
+            "increased=1",
         ])
         .output()
         .expect("run merkle");
@@ -2599,10 +2499,10 @@ fn sum_diff_direction_count_limits_ignore_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increased",
-            "0",
-            "--max-decreased",
-            "0",
+            "--limit",
+            "increased=0",
+            "--limit",
+            "decreased=0",
         ])
         .output()
         .expect("run merkle");
@@ -2630,14 +2530,14 @@ fn sum_diff_direction_count_limits_catch_a_flat_swap() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increased",
-            "1",
-            "--max-decreased",
-            "1",
-            "--max-inflow",
-            "20",
-            "--max-outflow",
-            "20",
+            "--limit",
+            "increased=1",
+            "--limit",
+            "decreased=1",
+            "--limit",
+            "inflow=20",
+            "--limit",
+            "outflow=20",
         ])
         .output()
         .expect("run merkle");
@@ -2657,26 +2557,6 @@ fn sum_diff_direction_count_limits_catch_a_flat_swap() {
 }
 
 #[test]
-fn sum_diff_rejects_a_direction_count_limit_that_is_not_a_number() {
-    for flag in ["--max-increased", "--max-decreased"] {
-        let out = merkle()
-            .args(["sum-diff", "a.csv", "b.csv", flag, "lots"])
-            .output()
-            .expect("run merkle");
-        assert_eq!(out.status.code(), Some(2), "{flag}");
-    }
-}
-
-#[test]
-fn help_mentions_direction_count_limits() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-increased"));
-    assert!(text.contains("--max-decreased"));
-}
-
-#[test]
 fn sum_diff_within_changed_count_limit_prints_the_diff_and_succeeds() {
     let old = write_pairs(
         "zk-merkle-cli-sum-diff-changed-ok-old.csv",
@@ -2691,8 +2571,8 @@ fn sum_diff_within_changed_count_limit_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-changed",
-            "3",
+            "--limit",
+            "changed=3",
         ])
         .output()
         .expect("run merkle");
@@ -2721,12 +2601,12 @@ fn sum_diff_past_a_changed_count_limit_fails_even_when_each_direction_passes() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increased",
-            "2",
-            "--max-decreased",
-            "2",
-            "--max-changed",
-            "3",
+            "--limit",
+            "increased=2",
+            "--limit",
+            "decreased=2",
+            "--limit",
+            "changed=3",
         ])
         .output()
         .expect("run merkle");
@@ -2759,8 +2639,8 @@ fn sum_diff_changed_count_limit_follows_the_summary_and_directions_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--directions",
-            "--max-changed",
-            "2",
+            "--limit",
+            "changed=2",
         ])
         .output()
         .expect("run merkle");
@@ -2783,8 +2663,8 @@ fn sum_diff_changed_count_limit_ignores_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-changed",
-            "0",
+            "--limit",
+            "changed=0",
         ])
         .output()
         .expect("run merkle");
@@ -2812,12 +2692,12 @@ fn sum_diff_changed_count_limit_catches_a_flat_swap() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-increased",
-            "1",
-            "--max-decreased",
-            "1",
-            "--max-changed",
-            "1",
+            "--limit",
+            "increased=1",
+            "--limit",
+            "decreased=1",
+            "--limit",
+            "changed=1",
         ])
         .output()
         .expect("run merkle");
@@ -2830,23 +2710,6 @@ fn sum_diff_changed_count_limit_catches_a_flat_swap() {
         "{stderr}"
     );
     assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
-}
-
-#[test]
-fn sum_diff_rejects_a_changed_count_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-changed", "lots"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
-}
-
-#[test]
-fn help_mentions_changed_count_limit() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-changed"));
 }
 
 #[test]
@@ -2864,8 +2727,8 @@ fn sum_diff_within_turnover_limit_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-turnover",
-            "100",
+            "--limit",
+            "turnover=100",
         ])
         .output()
         .expect("run merkle");
@@ -2894,12 +2757,12 @@ fn sum_diff_past_a_turnover_limit_fails_even_when_each_direction_passes() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "50",
-            "--max-outflow",
-            "50",
-            "--max-turnover",
-            "80",
+            "--limit",
+            "inflow=50",
+            "--limit",
+            "outflow=50",
+            "--limit",
+            "turnover=80",
         ])
         .output()
         .expect("run merkle");
@@ -2932,8 +2795,8 @@ fn sum_diff_turnover_limit_follows_the_summary_and_flows_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--flows",
-            "--max-turnover",
-            "80",
+            "--limit",
+            "turnover=80",
         ])
         .output()
         .expect("run merkle");
@@ -2962,8 +2825,8 @@ fn sum_diff_turnover_limit_ignores_added_and_removed_accounts() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-turnover",
-            "0",
+            "--limit",
+            "turnover=0",
         ])
         .output()
         .expect("run merkle");
@@ -2991,12 +2854,12 @@ fn sum_diff_turnover_limit_catches_a_flat_swap() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-inflow",
-            "10",
-            "--max-outflow",
-            "10",
-            "--max-turnover",
-            "10",
+            "--limit",
+            "inflow=10",
+            "--limit",
+            "outflow=10",
+            "--limit",
+            "turnover=10",
         ])
         .output()
         .expect("run merkle");
@@ -3009,23 +2872,6 @@ fn sum_diff_turnover_limit_catches_a_flat_swap() {
         "{stderr}"
     );
     assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
-}
-
-#[test]
-fn sum_diff_rejects_a_turnover_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-turnover", "lots"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
-}
-
-#[test]
-fn help_mentions_turnover_limit() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-turnover"));
 }
 
 #[test]
@@ -3043,8 +2889,8 @@ fn sum_diff_within_churn_limit_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-churn",
-            "90",
+            "--limit",
+            "churn=90",
         ])
         .output()
         .expect("run merkle");
@@ -3073,12 +2919,12 @@ fn sum_diff_past_a_churn_limit_fails_even_when_each_side_passes() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "50",
-            "--max-removed-amount",
-            "40",
-            "--max-churn",
-            "80",
+            "--limit",
+            "added-amount=50",
+            "--limit",
+            "removed-amount=40",
+            "--limit",
+            "churn=80",
         ])
         .output()
         .expect("run merkle");
@@ -3111,8 +2957,8 @@ fn sum_diff_churn_limit_follows_the_summary_and_churn_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--churn",
-            "--max-churn",
-            "80",
+            "--limit",
+            "churn=80",
         ])
         .output()
         .expect("run merkle");
@@ -3141,8 +2987,8 @@ fn sum_diff_churn_limit_ignores_changed_balances() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-churn",
-            "0",
+            "--limit",
+            "churn=0",
         ])
         .output()
         .expect("run merkle");
@@ -3170,12 +3016,12 @@ fn sum_diff_churn_limit_catches_a_flat_replacement() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-added-amount",
-            "1000",
-            "--max-removed-amount",
-            "1000",
-            "--max-churn",
-            "1500",
+            "--limit",
+            "added-amount=1000",
+            "--limit",
+            "removed-amount=1000",
+            "--limit",
+            "churn=1500",
         ])
         .output()
         .expect("run merkle");
@@ -3188,23 +3034,6 @@ fn sum_diff_churn_limit_catches_a_flat_replacement() {
         "{stderr}"
     );
     assert_eq!(stderr.matches("limit_exceeded=").count(), 1, "{stderr}");
-}
-
-#[test]
-fn sum_diff_rejects_a_churn_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-churn", "lots"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
-}
-
-#[test]
-fn help_mentions_churn_limit() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-churn"));
 }
 
 #[test]
@@ -3222,8 +3051,8 @@ fn sum_diff_within_volume_limit_prints_the_diff_and_succeeds() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-volume",
-            "80",
+            "--limit",
+            "volume=80",
         ])
         .output()
         .expect("run merkle");
@@ -3252,12 +3081,12 @@ fn sum_diff_past_a_volume_limit_fails_even_when_each_bucket_passes() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-turnover",
-            "100",
-            "--max-churn",
-            "100",
-            "--max-volume",
-            "150",
+            "--limit",
+            "turnover=100",
+            "--limit",
+            "churn=100",
+            "--limit",
+            "volume=150",
         ])
         .output()
         .expect("run merkle");
@@ -3290,8 +3119,8 @@ fn sum_diff_volume_limit_follows_the_summary_and_churn_lines() {
             new.to_str().unwrap(),
             "--summary",
             "--churn",
-            "--max-volume",
-            "50",
+            "--limit",
+            "volume=50",
         ])
         .output()
         .expect("run merkle");
@@ -3320,12 +3149,12 @@ fn sum_diff_volume_limit_catches_a_flat_swap_and_a_replacement() {
             "sum-diff",
             old.to_str().unwrap(),
             new.to_str().unwrap(),
-            "--max-turnover",
-            "20",
-            "--max-churn",
-            "2000",
-            "--max-volume",
-            "1500",
+            "--limit",
+            "turnover=20",
+            "--limit",
+            "churn=2000",
+            "--limit",
+            "volume=1500",
         ])
         .output()
         .expect("run merkle");
@@ -3341,18 +3170,96 @@ fn sum_diff_volume_limit_catches_a_flat_swap_and_a_replacement() {
 }
 
 #[test]
-fn sum_diff_rejects_a_volume_limit_that_is_not_a_number() {
-    let out = merkle()
-        .args(["sum-diff", "a.csv", "b.csv", "--max-volume", "lots"])
-        .output()
-        .expect("run merkle");
-    assert_eq!(out.status.code(), Some(2));
+fn sum_diff_every_limit_trips_on_its_own() {
+    // One account falls, two rise, one leaves and two open.
+    let old = write_pairs(
+        "zk-merkle-cli-sum-diff-each-old.csv",
+        &[(1, 10), (2, 60), (3, 5), (4, 9)],
+    );
+    let new = write_pairs(
+        "zk-merkle-cli-sum-diff-each-new.csv",
+        &[(1, 70), (2, 50), (3, 6), (5, 30), (6, 2)],
+    );
+    let run = |before: &std::path::Path, after: &std::path::Path, limit: &str| {
+        merkle()
+            .args([
+                "sum-diff",
+                before.to_str().unwrap(),
+                after.to_str().unwrap(),
+            ])
+            .args(["--summary", "--limit", limit])
+            .output()
+            .expect("run merkle")
+    };
+    for (name, line) in [
+        ("removed", "1 accounts removed"),
+        ("added", "2 accounts added"),
+        ("net-increase", "total rose by 74"),
+        ("account-change", "moved by 60"),
+        ("inflow", "inflow of 61"),
+        ("outflow", "outflow of 10"),
+        ("added-amount", "added amount of 32"),
+        ("removed-amount", "removed amount of 9"),
+        ("added-account", "added with 30"),
+        ("removed-account", "removed with 9"),
+        ("increase", "rose by 60"),
+        ("decrease", "fell by 10"),
+        ("increased", "2 accounts increased"),
+        ("decreased", "1 accounts decreased"),
+        ("changed", "3 accounts changed"),
+        ("turnover", "turnover of 71"),
+        ("churn", "churn of 41"),
+        ("volume", "volume of 112"),
+    ] {
+        let out = run(&old, &new, &format!("{name}=0"));
+        let text = String::from_utf8(out.stderr).expect("utf8");
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert_eq!(text.matches("limit_exceeded=").count(), 1, "{name}: {text}");
+        assert!(text.contains(line), "{name}: {text}");
+
+        // The measured value itself is still fine.
+        let value = line.split(' ').find_map(|word| word.parse::<u128>().ok());
+        let out = run(&old, &new, &format!("{name}={}", value.unwrap()));
+        assert_eq!(out.status.code(), Some(0), "{name}");
+    }
+    // The total only falls the other way round.
+    let out = run(&new, &old, "net-decrease=73");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("total fell by 74, limit is 73"));
 }
 
 #[test]
-fn help_mentions_volume_limit() {
-    let out = merkle().arg("help").output().expect("run merkle");
-    assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("--max-volume"));
+fn sum_diff_names_the_limits_when_one_is_misspelled() {
+    let out = merkle()
+        .args(["sum-diff", "a.csv", "b.csv", "--limit", "net-decrase=5"])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(2));
+    let text = String::from_utf8(out.stderr).expect("utf8");
+    assert!(text.contains("unknown limit \"net-decrase\""));
+    assert!(text.contains("removed, net-decrease, added"));
+}
+
+#[test]
+fn sum_diff_refuses_a_limit_that_is_set_twice_or_is_not_a_number() {
+    for limits in [["removed=0", "removed=9"], ["removed=0", "added=lots"]] {
+        let out = merkle()
+            .args(["sum-diff", "a.csv", "b.csv"])
+            .args(["--limit", limits[0], "--limit", limits[1]])
+            .output()
+            .expect("run merkle");
+        assert_eq!(out.status.code(), Some(2), "{limits:?}");
+    }
+}
+
+#[test]
+fn sum_diff_count_limit_accepts_a_number_past_usize() {
+    let old = write_pairs("zk-merkle-cli-sum-diff-huge-old.csv", &[(1, 10)]);
+    let new = write_pairs("zk-merkle-cli-sum-diff-huge-new.csv", &[(2, 10)]);
+    let out = merkle()
+        .args(["sum-diff", old.to_str().unwrap(), new.to_str().unwrap()])
+        .args(["--limit", &format!("added={}", u128::MAX)])
+        .output()
+        .expect("run merkle");
+    assert_eq!(out.status.code(), Some(0));
 }

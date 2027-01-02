@@ -28,25 +28,13 @@ fn runbook_names_the_cli_commands() {
         "ordered-verify",
         "ordered-verify-absent",
         "sum-diff",
+        "--limit",
         "--summary",
+        "--directions",
         "--flows",
         "--churn",
         "--largest-churn",
         "--largest-flows",
-        "--max-inflow",
-        "--max-outflow",
-        "--max-added-amount",
-        "--max-removed-amount",
-        "--max-added-account",
-        "--max-removed-account",
-        "--max-increase",
-        "--max-decrease",
-        "--max-increased",
-        "--max-decreased",
-        "--max-changed",
-        "--max-turnover",
-        "--max-churn",
-        "--max-volume",
         "solvency",
         "verifyInclusionProof",
         "verifySumProof",
@@ -55,4 +43,15 @@ fn runbook_names_the_cli_commands() {
     ] {
         assert!(book.contains(needle), "runbook missing {needle:?}");
     }
+}
+
+#[cfg(feature = "merkle_sum")]
+#[test]
+fn runbook_explains_every_sum_diff_limit() {
+    let book = read("book/runbook.md");
+    let rows: Vec<&str> = book
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
+        .collect();
+    assert_eq!(rows, merkle_tree::sum::SumDiffLimits::NAMES);
 }

@@ -166,7 +166,7 @@ short name is the safe one, and anything weaker says so in its name.
 94. [x] Reject Poseidon hashes that are not canonical field elements (2027-01-01)
 95. [x] Prove absence only against a tree that is itself shown to be sorted (2026-12-30)
 96. [ ] Keep the amount private in the range proof, and bind it to a sum-tree leaf
-97. [ ] Replace the separate `sum-diff` limit flags with one `--limit name=value`
+97. [x] Replace the separate `sum-diff` limit flags with one `--limit name=value` (2027-01-02)
 98. [ ] Build with the oldest supported Rust in CI
 99. [x] Build, prove and check the ordered tree from the CLI, with one file that answers either way (2027-01-01)
 100. [x] Check those files in the browser verifier (2027-01-01)

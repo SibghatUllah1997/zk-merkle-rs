@@ -241,66 +241,58 @@ sorting; it only compares balances by account id.
 It exits 1 if either file repeats an account id, since that would count one
 balance twice, or if a snapshot total overflows `u128`.
 
-Two optional limits turn the comparison into a check:
+### Fail when too much moved
+
+`--limit <name>=<max>` turns the comparison into a check. It can be repeated:
 
 ```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-removed 0 --max-net-decrease 500
+cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv \
+  --limit removed=0 --limit net-decrease=500 --limit account-change=5000
 ```
 
-`--max-removed <n>` caps how many accounts may disappear, and
-`--max-net-decrease <amount>` caps how far the liability total may fall. If
-either limit is set, the command still prints the diff, then one
-`limit_exceeded=<reason>` line per limit that was broken, and exits 1. A
-limit value that is not a number exits 2. The library exposes the same check
-as `SumDiff::check_limits` with `SumDiffLimits`.
+The command still prints the diff. Then it prints one
+`limit_exceeded=<reason>` line per limit that the diff went past, such as
+`limit_exceeded=61 accounts added, limit is 50`, and exits 1. A value equal to
+the limit passes. Broken limits are listed in the order of this table:
 
-The same two ideas work in the other direction, for a snapshot that grows
-faster than expected:
+| Name | What may not go past the limit |
+| --- | --- |
+| `removed` | accounts that are gone |
+| `net-decrease` | how far the total fell |
+| `added` | accounts that are new |
+| `net-increase` | how far the total rose |
+| `account-change` | the biggest move of one balance, up or down |
+| `inflow` | all rises of existing balances, added together |
+| `outflow` | all falls of existing balances, added together |
+| `added-amount` | the balances of all new accounts, added together |
+| `removed-amount` | the balances of all gone accounts, added together |
+| `added-account` | the biggest balance of one new account |
+| `removed-account` | the biggest balance of one gone account |
+| `increase` | the biggest rise of one existing balance |
+| `decrease` | the biggest fall of one existing balance |
+| `increased` | existing accounts whose balance rose |
+| `decreased` | existing accounts whose balance fell |
+| `changed` | existing accounts whose balance moved |
+| `turnover` | `inflow` plus `outflow` |
+| `churn` | `added-amount` plus `removed-amount` |
+| `volume` | `turnover` plus `churn` |
 
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-added 50 --max-net-increase 10000
-```
+Start with `removed=0`, `net-decrease` and `account-change`. The total alone
+hides a lot: one account that loses 90 while another gains 90 leaves it flat.
+`account-change` catches that pair, and `turnover` catches the same value
+spread over many small moves. An account that is closed and opened again under
+a new id is not a change but a removal and an addition, so only `removed`,
+`added` and the limits on their amounts see it. `volume` covers all of it with
+one number.
 
-`--max-added <n>` caps how many new accounts may appear, and
-`--max-net-increase <amount>` caps how far the liability total may rise. They
-report and exit exactly like the limits above, with lines such as
-`limit_exceeded=61 accounts added, limit is 50` and
-`limit_exceeded=total rose by 12000, limit is 10000`. A snapshot that only
-shrinks never trips a growth limit, and one that only grows never trips a
-shrink limit. When several limits are broken they are listed in a fixed order:
-removed, net decrease, added, net increase, account change, inflow, outflow,
-added amount, removed amount, added account, removed account, increase,
-decrease, increased count, decreased count.
+A typo must not switch a check off. An unknown name, a limit that is set twice
+and a value that is not a whole number all exit 2 before the files are read.
 
-Totals can hide a lot. If one account loses 90 and another gains 90, the total
-does not move and none of the limits above fire. For that, cap the biggest
-move of any single balance:
+In the library, `SumDiff::check_limits` takes a `SumDiffLimits`. Its fields
+have the same names with `max_` in front, and `SumDiffLimits::set` takes a
+name from the table.
 
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-account-change 5000
-```
-
-`--max-account-change <amount>` looks at the accounts that exist in both
-snapshots and fails if any balance went up or down by more than the amount. It
-names the account with the biggest move, for example
-`limit_exceeded=account <64 hex digits> moved by 9000, limit is 5000`. Added and removed
-accounts are not counted here; use `--max-added` and `--max-removed` for those.
-The library has `SumDiff::largest_change` and the `max_account_change` field
-of `SumDiffLimits`.
-
-Many small moves can still shuffle a lot of value while every single account
-stays under that cap. `--max-inflow` and `--max-outflow` look at the same
-changed accounts and cap how much they rose or fell in total:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-inflow 10000 --max-outflow 10000
-```
-
-They fail with lines such as `limit_exceeded=inflow of 12000, limit is 10000`
-and `limit_exceeded=outflow of 15000, limit is 10000`. Added and removed
-accounts are ignored here too. A snapshot whose published total is flat can
-still trip them when existing balances are reallocated. The library fields
-are `max_inflow` and `max_outflow` on `SumDiffLimits`.
+### Print less, or more
 
 For a CI log, `--summary` swaps the full listing for one line:
 
@@ -394,140 +386,6 @@ replacing one account with another of the same size prints
 `largest_increase=none largest_decrease=none`. Ties go to the lowest account id.
 The library functions are `sum_diff_largest_flows`, `SumDiff::largest_increase`
 and `SumDiff::largest_decrease`.
-
-`--max-added` and `--max-removed` cap how many accounts appear or disappear,
-not how much value those accounts hold. Several small opens can pass the
-count cap while still moving a lot of liability. `--max-added-amount` and
-`--max-removed-amount` look at the same new and dropped accounts and cap
-those totals:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-added-amount 10000 --max-removed-amount 10000
-```
-
-They fail with lines such as `limit_exceeded=added amount of 12000, limit is 10000`
-and `limit_exceeded=removed amount of 15000, limit is 10000`. Changed balances
-are ignored here. A snapshot whose published total is flat, and whose
-inflow and outflow are zero, can still trip them when a closed account is
-replaced by a new one. The library fields are `max_added_amount` and
-`max_removed_amount` on `SumDiffLimits`.
-
-Those totals can still hide a whale. Several small opens can stay under the
-amount cap while one of them is huge. `--max-added-account` and
-`--max-removed-account` look at the same new and dropped accounts and cap the
-largest single balance:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-added-account 5000 --max-removed-account 5000
-```
-
-They fail with lines such as
-`limit_exceeded=account <64 hex digits> added with 9000, limit is 5000` and
-`limit_exceeded=account <64 hex digits> removed with 9000, limit is 5000`.
-Changed balances are ignored here too. A snapshot whose published total is
-flat, and whose added and removed amount totals still pass, can still trip
-them when one new or dropped account is too large. The library has
-`SumDiff::largest_added`, `SumDiff::largest_removed`, and the
-`max_added_account` and `max_removed_account` fields of `SumDiffLimits`.
-
-Those unsigned caps still treat a rise and a fall the same.
-`--max-increase` and `--max-decrease` look at the same changed accounts
-and cap each direction on its own:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-increase 5000 --max-decrease 5000
-```
-
-They fail with lines such as
-`limit_exceeded=account <64 hex digits> rose by 9000, limit is 5000` and
-`limit_exceeded=account <64 hex digits> fell by 9000, limit is 5000`.
-Added and removed accounts are ignored here too. A snapshot whose published
-total is flat, and whose inflow and outflow totals still pass, can still trip
-them when one existing balance moved too far one way. `--max-account-change`
-would also fail a rise of that size, but it would fail a fall of the same
-size too. The library has `SumDiff::largest_increase`,
-`SumDiff::largest_decrease`, and the `max_increase` and `max_decrease`
-fields of `SumDiffLimits`.
-
-Those per-account caps still allow a lot of small moves. `--max-increased`
-and `--max-decreased` look at the same changed accounts and cap how many
-of them may rise or fall:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-increased 20 --max-decreased 20
-```
-
-They fail with lines such as `limit_exceeded=25 accounts increased, limit is 20`
-and `limit_exceeded=30 accounts decreased, limit is 20`. Added and removed
-accounts are ignored here too. A snapshot whose published total is flat, and
-whose inflow, outflow, and per-account rise and fall still pass, can still
-trip them when too many existing balances moved one way. `--max-increase`
-caps how far one account may rise; `--max-increased` caps how many accounts
-may rise at all. The library fields are `max_increased` and `max_decreased`
-on `SumDiffLimits`.
-
-Those directional counts still allow a mix of rises and falls that stays
-under each cap. `--max-changed` looks at the same accounts and caps how
-many of them may move at all:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-changed 40
-```
-
-It fails with a line such as `limit_exceeded=50 accounts changed, limit is 40`.
-Added and removed accounts are ignored here too. A snapshot whose published
-total is flat, and whose increased and decreased counts still pass, can still
-trip it when too many existing balances moved either way. `--max-increased`
-caps how many accounts may rise; `--max-changed` caps how many may move at
-all. The library field is `max_changed` on `SumDiffLimits`.
-
-Those directional flow totals still allow a large two-way reallocation
-that stays under each cap. `--max-turnover` looks at the same changed
-accounts and caps inflow plus outflow:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-turnover 100000
-```
-
-It fails with a line such as `limit_exceeded=turnover of 180000, limit is 100000`.
-Added and removed accounts are ignored here too. A snapshot whose published
-total is flat, and whose inflow and outflow still pass, can still trip it
-when existing balances moved too much value both ways. `--max-inflow` caps
-how far risen balances may move in total; `--max-turnover` caps both
-directions together. The library has `SumDiff::turnover` and the
-`max_turnover` field of `SumDiffLimits`.
-
-Those added-amount and removed-amount totals still allow a large
-replacement that stays under each cap. `--max-churn` looks at the same
-new and dropped accounts and caps added amount plus removed amount:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-churn 100000
-```
-
-It fails with a line such as `limit_exceeded=churn of 180000, limit is 100000`.
-Changed balances are ignored here. A snapshot whose published total is
-flat, and whose added and removed amounts still pass, can still trip it
-when opens and closes moved too much value together. `--max-added-amount`
-caps how much value may appear in total; `--max-churn` caps both sides
-together. The library has `SumDiff::churn` and the `max_churn` field of
-`SumDiffLimits`.
-
-Those turnover and churn totals still allow a mix of reallocation and
-replacement that stays under each cap. `--max-volume` looks at both
-buckets and caps turnover plus churn:
-
-```bash
-cargo run --features merkle_sum --bin merkle -- sum-diff before.csv after.csv --max-volume 100000
-```
-
-It fails with a line such as `limit_exceeded=volume of 180000, limit is 100000`.
-A snapshot whose published total is flat, and whose turnover and churn
-still pass, can still trip it when changed, new and dropped accounts
-moved too much value together. `--max-turnover` caps existing-balance
-moves; `--max-churn` caps opens and closes; `--max-volume` caps both
-buckets together. The library has `SumDiff::volume` and the
-`max_volume` field of `SumDiffLimits`.
 
 ## Solvency check against your own snapshot
 

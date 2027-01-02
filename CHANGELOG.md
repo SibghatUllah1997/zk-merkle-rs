@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027-01-02
+
+- **Breaking:** `merkle sum-diff` takes its limits as `--limit <name>=<max>`, for example `--limit removed=0 --limit net-decrease=500`. The nineteen `--max-*` flags are gone. Using one exits 2 and prints the new spelling. The names and the `limit_exceeded=` lines are the same as before.
+- Setting the same limit twice is an error. The last one used to win, so a flag added at the end of a script could quietly replace a stricter one.
+- `SumDiffLimits::set` sets a limit by its name, and `SumDiffLimits::NAMES` lists the names, so limits can come from a config file. An unknown name returns `UnknownSumDiffLimit`.
+- **Breaking:** `cli::Command::SumDiff` holds the limits as a list and the display flags as a `SumDiffView`.
+
 ## 2027-01-01
 
 - A Poseidon proof could be written in several ways. Any hash in it still verified after adding the BN254 modulus, because the hasher reduced its inputs. Proofs now verify only with canonical hashes: single, naive and compact, leaf hashes and siblings. Roots and honest proofs do not change.

@@ -166,6 +166,6 @@ pub use sum::{
     SumChangeDirection, SumCommitment, SumCompactAbsentProof, SumCompactMultiProof, SumCsvError,
     SumDiff, SumDiffError, SumDiffLimits, SumDiffViolation, SumInclusionProof, SumLeaf,
     SumMultiItem, SumMultiProof, SumNetChange, SumNode, SumOverflow, SumProofError, SumProofStep,
-    SumProofTextError,
+    SumProofTextError, UnknownSumDiffLimit,
 };
 pub use tree::{LeafInfo, MerkleRoot, MerkleTree};

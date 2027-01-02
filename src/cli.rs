@@ -35,11 +35,20 @@ pub enum SumAgainst {
     },
 }
 
+/// The one-line extras that `sum-diff` can print, and whether to print the
+/// short form of the diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SumDiffView {
+    pub summary: bool,
+    pub directions: bool,
+    pub flows: bool,
+    pub churn: bool,
+    pub largest_churn: bool,
+    pub largest_flows: bool,
+}
+
 /// Parsed invocation of the demo CLI.
-///
-/// `SumDiff` holds many optional limits. The enum is built once per process.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Help,
     Build {
@@ -62,31 +71,9 @@ pub enum Command {
     SumDiff {
         before: String,
         after: String,
-        max_removed: Option<usize>,
-        max_net_decrease: Option<u128>,
-        max_added: Option<usize>,
-        max_net_increase: Option<u128>,
-        max_account_change: Option<u128>,
-        max_inflow: Option<u128>,
-        max_outflow: Option<u128>,
-        max_added_amount: Option<u128>,
-        max_removed_amount: Option<u128>,
-        max_added_account: Option<u128>,
-        max_removed_account: Option<u128>,
-        max_increase: Option<u128>,
-        max_decrease: Option<u128>,
-        max_increased: Option<usize>,
-        max_decreased: Option<usize>,
-        max_changed: Option<usize>,
-        max_turnover: Option<u128>,
-        max_churn: Option<u128>,
-        max_volume: Option<u128>,
-        summary: bool,
-        directions: bool,
-        flows: bool,
-        churn: bool,
-        largest_churn: bool,
-        largest_flows: bool,
+        /// Limit names and maximums, in the order they were given.
+        limits: Vec<(String, u128)>,
+        view: SumDiffView,
     },
     /// Export the inclusion proof for one account in a CSV-built sum tree.
     SumProve {
@@ -209,7 +196,13 @@ pub enum CliError {
     },
     /// The solvency report found a mismatch; the payload is the full report.
     SolvencyMismatch(String),
-    /// A `sum-diff` went past one of its `--max-*` limits. Holds
+    /// A `--limit` value that is not `name=max`.
+    InvalidLimit(String),
+    /// A `--limit` name that `sum-diff` does not have.
+    UnknownLimit(String),
+    /// The same `--limit` was given twice, so it is unclear which one counts.
+    RepeatedLimit(String),
+    /// A `sum-diff` went past one of its `--limit`s. Holds
     /// the diff text followed by one `limit_exceeded=` line per limit.
     SumDiffLimits(String),
     #[cfg(feature = "merkle_sum")]
@@ -269,6 +262,23 @@ impl std::fmt::Display for CliError {
                     "the proof is valid, but it shows that account {account} is {shown}; check that with {command}"
                 )
             }
+            CliError::InvalidLimit(raw) => {
+                write!(
+                    f,
+                    "invalid limit {raw:?}; expected <name>=<max> with a whole number"
+                )
+            }
+            CliError::UnknownLimit(name) => {
+                write!(f, "unknown limit {name:?}")?;
+                #[cfg(feature = "merkle_sum")]
+                write!(
+                    f,
+                    "; the limits are {}",
+                    crate::sum::SumDiffLimits::NAMES.join(", ")
+                )?;
+                Ok(())
+            }
+            CliError::RepeatedLimit(name) => write!(f, "limit {name:?} is set twice"),
             CliError::SolvencyMismatch(report) => write!(f, "{}", report.trim_end()),
             CliError::SumDiffLimits(report) => write!(f, "{}", report.trim_end()),
             #[cfg(feature = "merkle_sum")]
@@ -330,6 +340,9 @@ impl CliError {
             | CliError::InvalidIndex(_)
             | CliError::InvalidCount(_)
             | CliError::InvalidSum(_)
+            | CliError::InvalidLimit(_)
+            | CliError::UnknownLimit(_)
+            | CliError::RepeatedLimit(_)
             | CliError::EmptyLeaves => 2,
             #[cfg(feature = "merkle_sum")]
             CliError::SumCsv(crate::sum::SumCsvError::Empty) => 2,
@@ -348,7 +361,7 @@ pub fn usage() -> &'static str {
         "    merkle verify --leaf <data> --commitment <n:hex> --index <index> [--steps <L|R:hex,...>]\n",
         "    merkle verify --leaf <data> --root <hex> [--steps <L|R:hex,...>]\n",
         "    merkle sum-build <csv-file>\n",
-        "    merkle sum-diff <before-csv> <after-csv> [--max-removed <n>] [--max-net-decrease <amount>] [--max-added <n>] [--max-net-increase <amount>] [--max-account-change <amount>] [--max-inflow <amount>] [--max-outflow <amount>] [--max-added-amount <amount>] [--max-removed-amount <amount>] [--max-added-account <amount>] [--max-removed-account <amount>] [--max-increase <amount>] [--max-decrease <amount>] [--max-increased <n>] [--max-decreased <n>] [--max-changed <n>] [--max-turnover <amount>] [--max-churn <amount>] [--max-volume <amount>] [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
+        "    merkle sum-diff <before-csv> <after-csv> [--limit <name>=<max>]... [--summary] [--directions] [--flows] [--churn] [--largest-churn] [--largest-flows]\n",
         "    merkle sum-prove <csv-file> --account <hex>\n",
         "    merkle sum-verify <proof-file> --commitment <n:hex>\n",
         "    merkle sum-verify <proof-file> --root <hex> --sum <total> [--count <n>]\n",
@@ -378,7 +391,10 @@ pub fn usage() -> &'static str {
         "verify --root only checks that the path leads to a bare root, so it cannot tell which leaf that is.\n",
         "sum-build reads account_id,amount CSV (32-byte hex id, decimal u128) and needs merkle_sum.\n",
         "sum-diff compares two liabilities CSVs and lists the accounts that were added, removed or changed, with both totals.\n",
-        "sum-diff exits 1 and prints a limit_exceeded line per limit when --max-removed, --max-net-decrease, --max-added, --max-net-increase, --max-account-change, --max-inflow, --max-outflow, --max-added-amount, --max-removed-amount, --max-added-account, --max-removed-account, --max-increase, --max-decrease, --max-increased, --max-decreased, --max-changed, --max-turnover, --max-churn or --max-volume is passed.\n",
+        "sum-diff --limit <name>=<max> exits 1 and prints a limit_exceeded line when the diff goes past the limit. It can be repeated.\n",
+        "limits on how many accounts: removed, added, increased, decreased, changed.\n",
+        "limits on amounts in total: net-decrease, net-increase, inflow, outflow, added-amount, removed-amount, turnover, churn, volume.\n",
+        "limits on any one account: account-change, added-account, removed-account, increase, decrease.\n",
         "sum-diff --summary prints one line (added, removed, changed, unchanged, net) instead of every account.\n",
         "sum-diff --directions adds a line saying how many changed balances rose and how many fell.\n",
         "sum-diff --flows adds a line with how much value those risen and fallen balances moved.\n",
@@ -680,31 +696,8 @@ where
     S: AsRef<str>,
 {
     let mut files: Vec<String> = Vec::new();
-    let mut max_removed = None;
-    let mut max_net_decrease = None;
-    let mut max_added = None;
-    let mut max_net_increase = None;
-    let mut max_account_change = None;
-    let mut max_inflow = None;
-    let mut max_outflow = None;
-    let mut max_added_amount = None;
-    let mut max_removed_amount = None;
-    let mut max_added_account = None;
-    let mut max_removed_account = None;
-    let mut max_increase = None;
-    let mut max_decrease = None;
-    let mut max_increased = None;
-    let mut max_decreased = None;
-    let mut max_changed = None;
-    let mut max_turnover = None;
-    let mut max_churn = None;
-    let mut max_volume = None;
-    let mut summary = false;
-    let mut directions = false;
-    let mut flows = false;
-    let mut churn = false;
-    let mut largest_churn = false;
-    let mut largest_flows = false;
+    let mut limits: Vec<(String, u128)> = Vec::new();
+    let mut view = SumDiffView::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.as_ref();
@@ -712,147 +705,42 @@ where
             return Ok(Command::Help);
         }
         if arg == "--summary" {
-            summary = true;
+            view.summary = true;
             continue;
         }
         if arg == "--directions" {
-            directions = true;
+            view.directions = true;
             continue;
         }
         if arg == "--flows" {
-            flows = true;
+            view.flows = true;
             continue;
         }
         if arg == "--churn" {
-            churn = true;
+            view.churn = true;
             continue;
         }
         if arg == "--largest-churn" {
-            largest_churn = true;
+            view.largest_churn = true;
             continue;
         }
         if arg == "--largest-flows" {
-            largest_flows = true;
+            view.largest_flows = true;
             continue;
         }
-        if arg == "--max-removed" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-removed"))?;
-            max_removed = Some(parse_count(raw.as_ref())?);
+        if arg == "--limit" {
+            let raw = args.next().ok_or(CliError::MissingValue("--limit"))?;
+            push_limit(&mut limits, raw.as_ref())?;
             continue;
         }
-        if arg == "--max-net-decrease" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-net-decrease"))?;
-            max_net_decrease = Some(parse_amount(raw.as_ref())?);
+        if let Some(raw) = arg.strip_prefix("--limit=") {
+            push_limit(&mut limits, raw)?;
             continue;
         }
-        if arg == "--max-added" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-added"))?;
-            max_added = Some(parse_count(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-net-increase" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-net-increase"))?;
-            max_net_increase = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-account-change" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-account-change"))?;
-            max_account_change = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-inflow" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-inflow"))?;
-            max_inflow = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-outflow" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-outflow"))?;
-            max_outflow = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-added-amount" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-added-amount"))?;
-            max_added_amount = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-removed-amount" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-removed-amount"))?;
-            max_removed_amount = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-added-account" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-added-account"))?;
-            max_added_account = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-removed-account" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-removed-account"))?;
-            max_removed_account = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-increase" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-increase"))?;
-            max_increase = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-decrease" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-decrease"))?;
-            max_decrease = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-increased" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-increased"))?;
-            max_increased = Some(parse_count(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-decreased" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-decreased"))?;
-            max_decreased = Some(parse_count(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-changed" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-changed"))?;
-            max_changed = Some(parse_count(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-turnover" {
-            let raw = args
-                .next()
-                .ok_or(CliError::MissingValue("--max-turnover"))?;
-            max_turnover = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-churn" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-churn"))?;
-            max_churn = Some(parse_amount(raw.as_ref())?);
-            continue;
-        }
-        if arg == "--max-volume" {
-            let raw = args.next().ok_or(CliError::MissingValue("--max-volume"))?;
-            max_volume = Some(parse_amount(raw.as_ref())?);
-            continue;
+        if let Some(name) = arg.strip_prefix("--max-") {
+            return Err(CliError::Usage(format!(
+                "sum-diff takes its limits as --limit now; write --limit {name}=<max> instead of {arg} <max>"
+            )));
         }
         if arg.starts_with('-') {
             return Err(CliError::UnknownFlag(String::from(arg)));
@@ -870,32 +758,27 @@ where
     Ok(Command::SumDiff {
         before,
         after,
-        max_removed,
-        max_net_decrease,
-        max_added,
-        max_net_increase,
-        max_account_change,
-        max_inflow,
-        max_outflow,
-        max_added_amount,
-        max_removed_amount,
-        max_added_account,
-        max_removed_account,
-        max_increase,
-        max_decrease,
-        max_increased,
-        max_decreased,
-        max_changed,
-        max_turnover,
-        max_churn,
-        max_volume,
-        summary,
-        directions,
-        flows,
-        churn,
-        largest_churn,
-        largest_flows,
+        limits,
+        view,
     })
+}
+
+/// Read one `name=max` and add it to `limits`.
+///
+/// A name that comes up twice is refused. Letting the last one win would turn
+/// an extra flag at the end of a script into a way around the first.
+fn push_limit(limits: &mut Vec<(String, u128)>, raw: &str) -> Result<(), CliError> {
+    let invalid = || CliError::InvalidLimit(String::from(raw));
+    let (name, max) = raw.split_once('=').ok_or_else(invalid)?;
+    let max = max.parse::<u128>().map_err(|_| invalid())?;
+    if name.is_empty() {
+        return Err(invalid());
+    }
+    if limits.iter().any(|(seen, _)| seen == name) {
+        return Err(CliError::RepeatedLimit(String::from(name)));
+    }
+    limits.push((String::from(name), max));
+    Ok(())
 }
 
 /// Positional file plus one optional value per requested flag.
@@ -1331,64 +1214,9 @@ pub fn run(command: Command) -> Result<String, CliError> {
         Command::SumDiff {
             before,
             after,
-            max_removed,
-            max_net_decrease,
-            max_added,
-            max_net_increase,
-            max_account_change,
-            max_inflow,
-            max_outflow,
-            max_added_amount,
-            max_removed_amount,
-            max_added_account,
-            max_removed_account,
-            max_increase,
-            max_decrease,
-            max_increased,
-            max_decreased,
-            max_changed,
-            max_turnover,
-            max_churn,
-            max_volume,
-            summary,
-            directions,
-            flows,
-            churn,
-            largest_churn,
-            largest_flows,
-        } => run_sum_diff(
-            &before,
-            &after,
-            SumDiffCliLimits {
-                max_removed,
-                max_net_decrease,
-                max_added,
-                max_net_increase,
-                max_account_change,
-                max_inflow,
-                max_outflow,
-                max_added_amount,
-                max_removed_amount,
-                max_added_account,
-                max_removed_account,
-                max_increase,
-                max_decrease,
-                max_increased,
-                max_decreased,
-                max_changed,
-                max_turnover,
-                max_churn,
-                max_volume,
-            },
-            SumDiffCliView {
-                summary,
-                directions,
-                flows,
-                churn,
-                largest_churn,
-                largest_flows,
-            },
-        ),
+            limits,
+            view,
+        } => run_sum_diff(&before, &after, &limits, view),
         Command::SumProve { path, account } => run_sum_prove(&path, &account),
         Command::SumVerify { path, against } => run_sum_verify(&path, &against),
         Command::SumAbsent { path, account } => run_sum_absent(&path, &account),
@@ -1777,52 +1605,15 @@ fn run_sum_verify_many(path: &str, against: &SumAgainst) -> Result<String, CliEr
     }
 }
 
-/// The optional limits that `sum-diff` reads from its flags.
-#[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(not(feature = "merkle_sum"), allow(dead_code))]
-struct SumDiffCliLimits {
-    max_removed: Option<usize>,
-    max_net_decrease: Option<u128>,
-    max_added: Option<usize>,
-    max_net_increase: Option<u128>,
-    max_account_change: Option<u128>,
-    max_inflow: Option<u128>,
-    max_outflow: Option<u128>,
-    max_added_amount: Option<u128>,
-    max_removed_amount: Option<u128>,
-    max_added_account: Option<u128>,
-    max_removed_account: Option<u128>,
-    max_increase: Option<u128>,
-    max_decrease: Option<u128>,
-    max_increased: Option<usize>,
-    max_decreased: Option<usize>,
-    max_changed: Option<usize>,
-    max_turnover: Option<u128>,
-    max_churn: Option<u128>,
-    max_volume: Option<u128>,
-}
-
-/// Optional one-line extras that `sum-diff` can print after the diff.
-#[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(not(feature = "merkle_sum"), allow(dead_code))]
-struct SumDiffCliView {
-    summary: bool,
-    directions: bool,
-    flows: bool,
-    churn: bool,
-    largest_churn: bool,
-    largest_flows: bool,
-}
-
 fn run_sum_diff(
     before: &str,
     after: &str,
-    cli_limits: SumDiffCliLimits,
-    view: SumDiffCliView,
+    limits: &[(String, u128)],
+    view: SumDiffView,
 ) -> Result<String, CliError> {
     #[cfg(not(feature = "merkle_sum"))]
     {
-        let _ = (before, after, cli_limits, view);
+        let _ = (before, after, limits, view);
         Err(needs_merkle_sum("sum-diff"))
     }
     #[cfg(feature = "merkle_sum")]
@@ -1833,6 +1624,13 @@ fn run_sum_diff(
             SumDiffLimits,
         };
 
+        // Names first, so a typo is reported before a slow read.
+        let mut checked = SumDiffLimits::default();
+        for (name, max) in limits {
+            checked
+                .set(name, *max)
+                .map_err(|err| CliError::UnknownLimit(err.name))?;
+        }
         let old = parse_sum_csv(&read_file(before)?).map_err(CliError::SumCsv)?;
         let new = parse_sum_csv(&read_file(after)?).map_err(CliError::SumCsv)?;
         let diff = diff_sum_leaves(&old, &new).map_err(CliError::SumDiff)?;
@@ -1856,28 +1654,7 @@ fn run_sum_diff(
         if view.largest_flows {
             text.push_str(&format!("{}\n", sum_diff_largest_flows(&diff)));
         }
-        let limits = SumDiffLimits {
-            max_removed: cli_limits.max_removed,
-            max_net_decrease: cli_limits.max_net_decrease,
-            max_added: cli_limits.max_added,
-            max_net_increase: cli_limits.max_net_increase,
-            max_account_change: cli_limits.max_account_change,
-            max_inflow: cli_limits.max_inflow,
-            max_outflow: cli_limits.max_outflow,
-            max_added_amount: cli_limits.max_added_amount,
-            max_removed_amount: cli_limits.max_removed_amount,
-            max_added_account: cli_limits.max_added_account,
-            max_removed_account: cli_limits.max_removed_account,
-            max_increase: cli_limits.max_increase,
-            max_decrease: cli_limits.max_decrease,
-            max_increased: cli_limits.max_increased,
-            max_decreased: cli_limits.max_decreased,
-            max_changed: cli_limits.max_changed,
-            max_turnover: cli_limits.max_turnover,
-            max_churn: cli_limits.max_churn,
-            max_volume: cli_limits.max_volume,
-        };
-        let violations = diff.check_limits(&limits);
+        let violations = diff.check_limits(&checked);
         if violations.is_empty() {
             return Ok(text);
         }
@@ -2348,39 +2125,23 @@ mod tests {
         assert!(out.starts_with("ok"));
     }
 
+    fn sum_diff(limits: &[(&str, u128)], view: SumDiffView) -> Command {
+        Command::SumDiff {
+            before: String::from("old.csv"),
+            after: String::from("new.csv"),
+            limits: limits
+                .iter()
+                .map(|(name, max)| (String::from(*name), *max))
+                .collect(),
+            view,
+        }
+    }
+
     #[test]
     fn parse_sum_diff_takes_two_files() {
         assert_eq!(
             parse_args(args(&["sum-diff", "old.csv", "new.csv"])).unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
+            sum_diff(&[], SumDiffView::default())
         );
         assert!(matches!(
             parse_args(args(&["sum-diff", "old.csv"])).unwrap_err(),
@@ -2401,1437 +2162,156 @@ mod tests {
     }
 
     #[test]
-    fn parse_sum_diff_reads_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-removed",
-                "3",
-                "old.csv",
-                "--max-net-decrease",
-                "500",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: Some(3),
-                max_net_decrease: Some(500),
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_summary_in_any_position() {
-        assert_eq!(
-            parse_args(args(&["sum-diff", "--summary", "old.csv", "new.csv"])).unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: true,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "old.csv", "--summary"])).unwrap_err(),
-            CliError::MissingValue("<after-csv>")
-        ));
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_directions_in_any_position() {
-        for argv in [
-            ["sum-diff", "--directions", "old.csv", "new.csv"],
-            ["sum-diff", "old.csv", "--directions", "new.csv"],
-            ["sum-diff", "old.csv", "new.csv", "--directions"],
-        ] {
-            assert_eq!(
-                parse_args(args(&argv)).unwrap(),
-                Command::SumDiff {
-                    before: String::from("old.csv"),
-                    after: String::from("new.csv"),
-                    max_removed: None,
-                    max_net_decrease: None,
-                    max_added: None,
-                    max_net_increase: None,
-                    max_account_change: None,
-                    max_inflow: None,
-                    max_outflow: None,
-                    max_added_amount: None,
-                    max_removed_amount: None,
-                    max_added_account: None,
-                    max_removed_account: None,
-                    max_increase: None,
-                    max_decrease: None,
-                    max_increased: None,
-                    max_decreased: None,
-                    max_changed: None,
-                    max_turnover: None,
-                    max_churn: None,
-                    max_volume: None,
-                    summary: false,
-                    directions: true,
-                    flows: false,
-                    churn: false,
-                    largest_churn: false,
-                    largest_flows: false,
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_flows_in_any_position() {
-        for argv in [
-            ["sum-diff", "--flows", "old.csv", "new.csv"],
-            ["sum-diff", "old.csv", "--flows", "new.csv"],
-            ["sum-diff", "old.csv", "new.csv", "--flows"],
-        ] {
-            assert_eq!(
-                parse_args(args(&argv)).unwrap(),
-                Command::SumDiff {
-                    before: String::from("old.csv"),
-                    after: String::from("new.csv"),
-                    max_removed: None,
-                    max_net_decrease: None,
-                    max_added: None,
-                    max_net_increase: None,
-                    max_account_change: None,
-                    max_inflow: None,
-                    max_outflow: None,
-                    max_added_amount: None,
-                    max_removed_amount: None,
-                    max_added_account: None,
-                    max_removed_account: None,
-                    max_increase: None,
-                    max_decrease: None,
-                    max_increased: None,
-                    max_decreased: None,
-                    max_changed: None,
-                    max_turnover: None,
-                    max_churn: None,
-                    max_volume: None,
-                    summary: false,
-                    directions: false,
-                    flows: true,
-                    churn: false,
-                    largest_churn: false,
-                    largest_flows: false,
-                }
-            );
-        }
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
+    fn parse_sum_diff_reads_view_flags_in_any_position() {
+        let off = SumDiffView::default();
+        for (flag, view) in [
+            (
+                "--summary",
+                SumDiffView {
+                    summary: true,
+                    ..off
+                },
+            ),
+            (
                 "--directions",
+                SumDiffView {
+                    directions: true,
+                    ..off
+                },
+            ),
+            ("--flows", SumDiffView { flows: true, ..off }),
+            ("--churn", SumDiffView { churn: true, ..off }),
+            (
+                "--largest-churn",
+                SumDiffView {
+                    largest_churn: true,
+                    ..off
+                },
+            ),
+            (
+                "--largest-flows",
+                SumDiffView {
+                    largest_flows: true,
+                    ..off
+                },
+            ),
+        ] {
+            for argv in [
+                ["sum-diff", flag, "old.csv", "new.csv"],
+                ["sum-diff", "old.csv", flag, "new.csv"],
+                ["sum-diff", "old.csv", "new.csv", flag],
+            ] {
+                assert_eq!(parse_args(args(&argv)).unwrap(), sum_diff(&[], view));
+            }
+        }
+        assert_eq!(
+            parse_args(args(&[
+                "sum-diff",
                 "--flows",
                 "old.csv",
-                "new.csv",
+                "--summary",
+                "new.csv"
             ]))
             .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: true,
-                flows: true,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_churn_in_any_position() {
-        for argv in [
-            ["sum-diff", "--churn", "old.csv", "new.csv"],
-            ["sum-diff", "old.csv", "--churn", "new.csv"],
-            ["sum-diff", "old.csv", "new.csv", "--churn"],
-        ] {
-            assert_eq!(
-                parse_args(args(&argv)).unwrap(),
-                Command::SumDiff {
-                    before: String::from("old.csv"),
-                    after: String::from("new.csv"),
-                    max_removed: None,
-                    max_net_decrease: None,
-                    max_added: None,
-                    max_net_increase: None,
-                    max_account_change: None,
-                    max_inflow: None,
-                    max_outflow: None,
-                    max_added_amount: None,
-                    max_removed_amount: None,
-                    max_added_account: None,
-                    max_removed_account: None,
-                    max_increase: None,
-                    max_decrease: None,
-                    max_increased: None,
-                    max_decreased: None,
-                    max_changed: None,
-                    max_turnover: None,
-                    max_churn: None,
-                    max_volume: None,
-                    summary: false,
-                    directions: false,
-                    flows: false,
-                    churn: true,
-                    largest_churn: false,
-                    largest_flows: false,
+            sum_diff(
+                &[],
+                SumDiffView {
+                    summary: true,
+                    flows: true,
+                    ..off
                 }
-            );
-        }
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff", "--flows", "--churn", "old.csv", "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: true,
-                churn: true,
-                largest_churn: false,
-                largest_flows: false,
-            }
+            )
         );
     }
 
     #[test]
-    fn parse_sum_diff_reads_largest_churn_in_any_position() {
+    fn parse_sum_diff_reads_limits_in_any_position() {
+        let expected = sum_diff(
+            &[("removed", 3), ("net-decrease", 500)],
+            SumDiffView::default(),
+        );
         for argv in [
-            ["sum-diff", "--largest-churn", "old.csv", "new.csv"],
-            ["sum-diff", "old.csv", "--largest-churn", "new.csv"],
-            ["sum-diff", "old.csv", "new.csv", "--largest-churn"],
+            vec![
+                "sum-diff",
+                "--limit",
+                "removed=3",
+                "old.csv",
+                "new.csv",
+                "--limit",
+                "net-decrease=500",
+            ],
+            vec![
+                "sum-diff",
+                "old.csv",
+                "--limit=removed=3",
+                "--limit=net-decrease=500",
+                "new.csv",
+            ],
         ] {
-            assert_eq!(
-                parse_args(args(&argv)).unwrap(),
-                Command::SumDiff {
-                    before: String::from("old.csv"),
-                    after: String::from("new.csv"),
-                    max_removed: None,
-                    max_net_decrease: None,
-                    max_added: None,
-                    max_net_increase: None,
-                    max_account_change: None,
-                    max_inflow: None,
-                    max_outflow: None,
-                    max_added_amount: None,
-                    max_removed_amount: None,
-                    max_added_account: None,
-                    max_removed_account: None,
-                    max_increase: None,
-                    max_decrease: None,
-                    max_increased: None,
-                    max_decreased: None,
-                    max_changed: None,
-                    max_turnover: None,
-                    max_churn: None,
-                    max_volume: None,
-                    summary: false,
-                    directions: false,
-                    flows: false,
-                    churn: false,
-                    largest_churn: true,
-                    largest_flows: false,
-                }
-            );
+            assert_eq!(parse_args(args(&argv)).unwrap(), expected);
         }
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--churn",
-                "--largest-churn",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: true,
-                largest_churn: true,
-                largest_flows: false,
-            }
-        );
     }
 
     #[test]
-    fn parse_sum_diff_reads_largest_flows_in_any_position() {
-        for argv in [
-            ["sum-diff", "--largest-flows", "old.csv", "new.csv"],
-            ["sum-diff", "old.csv", "--largest-flows", "new.csv"],
-            ["sum-diff", "old.csv", "new.csv", "--largest-flows"],
+    fn parse_sum_diff_rejects_bad_limits() {
+        assert!(matches!(
+            parse_args(args(&["sum-diff", "a", "b", "--limit"])).unwrap_err(),
+            CliError::MissingValue("--limit")
+        ));
+        for raw in [
+            "removed",
+            "removed=",
+            "removed=many",
+            "removed=-1",
+            "=3",
+            "removed=3=4",
+            "",
         ] {
-            assert_eq!(
-                parse_args(args(&argv)).unwrap(),
-                Command::SumDiff {
-                    before: String::from("old.csv"),
-                    after: String::from("new.csv"),
-                    max_removed: None,
-                    max_net_decrease: None,
-                    max_added: None,
-                    max_net_increase: None,
-                    max_account_change: None,
-                    max_inflow: None,
-                    max_outflow: None,
-                    max_added_amount: None,
-                    max_removed_amount: None,
-                    max_added_account: None,
-                    max_removed_account: None,
-                    max_increase: None,
-                    max_decrease: None,
-                    max_increased: None,
-                    max_decreased: None,
-                    max_changed: None,
-                    max_turnover: None,
-                    max_churn: None,
-                    max_volume: None,
-                    summary: false,
-                    directions: false,
-                    flows: false,
-                    churn: false,
-                    largest_churn: false,
-                    largest_flows: true,
-                }
-            );
+            let err = parse_args(args(&["sum-diff", "a", "b", "--limit", raw])).unwrap_err();
+            assert_eq!(err, CliError::InvalidLimit(String::from(raw)));
+            assert_eq!(err.exit_code(), 2);
         }
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--largest-churn",
-                "--largest-flows",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: true,
-                largest_flows: true,
-            }
-        );
+        let err = parse_args(args(&[
+            "sum-diff",
+            "a",
+            "b",
+            "--limit",
+            "removed=0",
+            "--limit",
+            "removed=999",
+        ]))
+        .unwrap_err();
+        assert_eq!(err, CliError::RepeatedLimit(String::from("removed")));
+        assert_eq!(err.exit_code(), 2);
     }
 
     #[test]
-    fn parse_sum_diff_reads_the_account_change_limit() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "--max-account-change",
-                "250",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: Some(250),
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-account-change"])).unwrap_err(),
-            CliError::MissingValue("--max-account-change")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-account-change", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
+    fn parse_sum_diff_points_old_limit_flags_to_the_new_one() {
+        let err =
+            parse_args(args(&["sum-diff", "a", "b", "--max-net-decrease", "500"])).unwrap_err();
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("write --limit net-decrease=<max>"));
     }
 
+    #[cfg(feature = "merkle_sum")]
     #[test]
-    fn parse_sum_diff_reads_flow_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-outflow",
-                "80",
-                "old.csv",
-                "--max-inflow",
-                "120",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: Some(120),
-                max_outflow: Some(80),
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-inflow"])).unwrap_err(),
-            CliError::MissingValue("--max-inflow")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-inflow", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-outflow"])).unwrap_err(),
-            CliError::MissingValue("--max-outflow")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-outflow", "x"])).unwrap_err(),
-            CliError::InvalidSum(String::from("x"))
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_churn_amount_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-removed-amount",
-                "80",
-                "old.csv",
-                "--max-added-amount",
-                "120",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: Some(120),
-                max_removed_amount: Some(80),
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added-amount"])).unwrap_err(),
-            CliError::MissingValue("--max-added-amount")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added-amount", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed-amount"])).unwrap_err(),
-            CliError::MissingValue("--max-removed-amount")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed-amount", "x"])).unwrap_err(),
-            CliError::InvalidSum(String::from("x"))
-        );
-        // `--max-added` is a count; `--max-added-amount` is a u128 total.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-added",
-                "4",
-                "--max-added-amount",
-                "900",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: Some(4),
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: Some(900),
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_per_account_churn_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-removed-account",
-                "80",
-                "old.csv",
-                "--max-added-account",
-                "120",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: Some(120),
-                max_removed_account: Some(80),
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added-account"])).unwrap_err(),
-            CliError::MissingValue("--max-added-account")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added-account", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed-account"])).unwrap_err(),
-            CliError::MissingValue("--max-removed-account")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed-account", "x"])).unwrap_err(),
-            CliError::InvalidSum(String::from("x"))
-        );
-        // `--max-added-amount` is a total; `--max-added-account` is one leaf.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-added-amount",
-                "900",
-                "--max-added-account",
-                "40",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: Some(900),
-                max_removed_amount: None,
-                max_added_account: Some(40),
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_directional_account_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-decrease",
-                "80",
-                "old.csv",
-                "--max-increase",
-                "120",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: Some(120),
-                max_decrease: Some(80),
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-increase"])).unwrap_err(),
-            CliError::MissingValue("--max-increase")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-increase", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-decrease"])).unwrap_err(),
-            CliError::MissingValue("--max-decrease")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-decrease", "x"])).unwrap_err(),
-            CliError::InvalidSum(String::from("x"))
-        );
-        // `--max-inflow` is a total; `--max-increase` is one account.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-inflow",
-                "900",
-                "--max-increase",
-                "40",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: Some(900),
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: Some(40),
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_direction_count_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-decreased",
-                "2",
-                "old.csv",
-                "--max-increased",
-                "4",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: Some(4),
-                max_decreased: Some(2),
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-increased"])).unwrap_err(),
-            CliError::MissingValue("--max-increased")
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-increased", "-1"])).unwrap_err(),
-            CliError::InvalidCount(_)
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-decreased"])).unwrap_err(),
-            CliError::MissingValue("--max-decreased")
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-decreased", "lots"])).unwrap_err(),
-            CliError::InvalidCount(_)
-        ));
-        // `--max-increase` is one account's amount; `--max-increased` is a count.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-increase",
-                "40",
-                "--max-increased",
-                "4",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: Some(40),
-                max_decrease: None,
-                max_increased: Some(4),
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_the_changed_count_limit_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-changed",
-                "3",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: Some(3),
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-changed"])).unwrap_err(),
-            CliError::MissingValue("--max-changed")
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-changed", "-1"])).unwrap_err(),
-            CliError::InvalidCount(_)
-        ));
-        // `--max-account-change` is one account's amount; `--max-changed` is a count.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-account-change",
-                "40",
-                "--max-changed",
-                "3",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: Some(40),
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: Some(3),
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_the_turnover_limit_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-turnover",
-                "80",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: Some(80),
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-turnover"])).unwrap_err(),
-            CliError::MissingValue("--max-turnover")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-turnover", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        // `--max-inflow` / `--max-outflow` are one direction; `--max-turnover` is both.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-inflow",
-                "50",
-                "--max-outflow",
-                "50",
-                "--max-turnover",
-                "80",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: Some(50),
-                max_outflow: Some(50),
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: Some(80),
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_the_churn_limit_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-churn",
-                "80",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: Some(80),
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-churn"])).unwrap_err(),
-            CliError::MissingValue("--max-churn")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-churn", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        // `--max-added-amount` / `--max-removed-amount` are one side; `--max-churn` is both.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-added-amount",
-                "50",
-                "--max-removed-amount",
-                "40",
-                "--max-churn",
-                "80",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: Some(50),
-                max_removed_amount: Some(40),
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: Some(80),
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_the_volume_limit_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-volume",
-                "150",
-                "old.csv",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: Some(150),
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-volume"])).unwrap_err(),
-            CliError::MissingValue("--max-volume")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-volume", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
-        // `--max-turnover` / `--max-churn` are one bucket; `--max-volume` is both.
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "old.csv",
-                "new.csv",
-                "--max-turnover",
-                "100",
-                "--max-churn",
-                "100",
-                "--max-volume",
-                "150",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: None,
-                max_net_increase: None,
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: Some(100),
-                max_churn: Some(100),
-                max_volume: Some(150),
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_rejects_bad_limit_values() {
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed"])).unwrap_err(),
-            CliError::MissingValue("--max-removed")
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-removed", "-1"])).unwrap_err(),
-            CliError::InvalidCount(_)
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-net-decrease"])).unwrap_err(),
-            CliError::MissingValue("--max-net-decrease")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-net-decrease", "x"])).unwrap_err(),
-            CliError::InvalidSum(String::from("x"))
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_reads_growth_limits_in_any_position() {
-        assert_eq!(
-            parse_args(args(&[
-                "sum-diff",
-                "--max-net-increase",
-                "900",
-                "old.csv",
-                "--max-added",
-                "4",
-                "new.csv",
-            ]))
-            .unwrap(),
-            Command::SumDiff {
-                before: String::from("old.csv"),
-                after: String::from("new.csv"),
-                max_removed: None,
-                max_net_decrease: None,
-                max_added: Some(4),
-                max_net_increase: Some(900),
-                max_account_change: None,
-                max_inflow: None,
-                max_outflow: None,
-                max_added_amount: None,
-                max_removed_amount: None,
-                max_added_account: None,
-                max_removed_account: None,
-                max_increase: None,
-                max_decrease: None,
-                max_increased: None,
-                max_decreased: None,
-                max_changed: None,
-                max_turnover: None,
-                max_churn: None,
-                max_volume: None,
-                summary: false,
-                directions: false,
-                flows: false,
-                churn: false,
-                largest_churn: false,
-                largest_flows: false,
-            }
-        );
-    }
-
-    #[test]
-    fn parse_sum_diff_rejects_bad_growth_limit_values() {
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added"])).unwrap_err(),
-            CliError::MissingValue("--max-added")
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-added", "lots"])).unwrap_err(),
-            CliError::InvalidCount(_)
-        ));
-        assert!(matches!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-net-increase"])).unwrap_err(),
-            CliError::MissingValue("--max-net-increase")
-        ));
-        assert_eq!(
-            parse_args(args(&["sum-diff", "a", "b", "--max-net-increase", "-5"])).unwrap_err(),
-            CliError::InvalidSum(String::from("-5"))
-        );
+    fn help_lists_every_limit() {
+        let lists: Vec<&str> = usage()
+            .lines()
+            .filter(|line| line.starts_with("limits on "))
+            .flat_map(|line| {
+                line.split_once(": ")
+                    .unwrap()
+                    .1
+                    .trim_end_matches('.')
+                    .split(", ")
+            })
+            .collect();
+        let mut listed = lists.clone();
+        let mut names = crate::sum::SumDiffLimits::NAMES.to_vec();
+        listed.sort_unstable();
+        names.sort_unstable();
+        assert_eq!(listed, names);
     }
 
     #[test]

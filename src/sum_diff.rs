@@ -522,6 +522,92 @@ pub struct SumDiffLimits {
     pub max_volume: Option<u128>,
 }
 
+impl SumDiffLimits {
+    /// The name of every limit, in the order [`SumDiff::check_limits`] checks
+    /// them. A name is the field without `max_`, with dashes.
+    pub const NAMES: [&'static str; 19] = [
+        "removed",
+        "net-decrease",
+        "added",
+        "net-increase",
+        "account-change",
+        "inflow",
+        "outflow",
+        "added-amount",
+        "removed-amount",
+        "added-account",
+        "removed-account",
+        "increase",
+        "decrease",
+        "increased",
+        "decreased",
+        "changed",
+        "turnover",
+        "churn",
+        "volume",
+    ];
+
+    /// Set one limit by its name, for limits that come from a flag or a file.
+    ///
+    /// A limit that counts accounts takes any number too. One larger than
+    /// `usize::MAX` can never be passed, so it is stored as that.
+    ///
+    /// ```
+    /// use merkle_tree::sum::SumDiffLimits;
+    ///
+    /// let mut limits = SumDiffLimits::default();
+    /// limits.set("net-decrease", 500).expect("known name");
+    /// assert_eq!(limits.max_net_decrease, Some(500));
+    /// assert!(limits.set("net-decrase", 500).is_err());
+    /// ```
+    pub fn set(&mut self, name: &str, max: u128) -> Result<(), UnknownSumDiffLimit> {
+        let count = usize::try_from(max).unwrap_or(usize::MAX);
+        match name {
+            "removed" => self.max_removed = Some(count),
+            "net-decrease" => self.max_net_decrease = Some(max),
+            "added" => self.max_added = Some(count),
+            "net-increase" => self.max_net_increase = Some(max),
+            "account-change" => self.max_account_change = Some(max),
+            "inflow" => self.max_inflow = Some(max),
+            "outflow" => self.max_outflow = Some(max),
+            "added-amount" => self.max_added_amount = Some(max),
+            "removed-amount" => self.max_removed_amount = Some(max),
+            "added-account" => self.max_added_account = Some(max),
+            "removed-account" => self.max_removed_account = Some(max),
+            "increase" => self.max_increase = Some(max),
+            "decrease" => self.max_decrease = Some(max),
+            "increased" => self.max_increased = Some(count),
+            "decreased" => self.max_decreased = Some(count),
+            "changed" => self.max_changed = Some(count),
+            "turnover" => self.max_turnover = Some(max),
+            "churn" => self.max_churn = Some(max),
+            "volume" => self.max_volume = Some(max),
+            _ => {
+                return Err(UnknownSumDiffLimit {
+                    name: String::from(name),
+                })
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A name that is not in [`SumDiffLimits::NAMES`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownSumDiffLimit {
+    /// The name as it was given.
+    pub name: String,
+}
+
+impl core::fmt::Display for UnknownSumDiffLimit {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "unknown limit {:?}", self.name)
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for UnknownSumDiffLimit {}
+
 /// One limit from [`SumDiffLimits`] that a diff went past.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SumDiffViolation {
