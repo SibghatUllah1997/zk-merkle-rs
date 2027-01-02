@@ -520,7 +520,7 @@ impl MerkleSumTree {
                 layers.push(layer);
                 break;
             }
-            let mut next = Vec::with_capacity((layer.len() + 1) / 2);
+            let mut next = Vec::with_capacity(layer.len().div_ceil(2));
             let mut pairs = layer.chunks_exact(2);
             for pair in pairs.by_ref() {
                 next.push(SumNode::parent(&pair[0], &pair[1])?);
@@ -696,7 +696,7 @@ pub(crate) fn expected_sides(mut index: usize, mut leaf_count: usize) -> Vec<Sib
             sides.push(SiblingSide::Right);
         }
         index /= 2;
-        leaf_count = (leaf_count + 1) / 2;
+        leaf_count = leaf_count.div_ceil(2);
     }
     sides
 }

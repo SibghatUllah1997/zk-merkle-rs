@@ -78,7 +78,7 @@ fn folded_layer_sums(amounts: &[u128]) -> Vec<Vec<u128>> {
         if layer.len() <= 1 {
             break;
         }
-        let mut next = Vec::with_capacity((layer.len() + 1) / 2);
+        let mut next = Vec::with_capacity(layer.len().div_ceil(2));
         let mut pairs = layer.chunks_exact(2);
         for pair in pairs.by_ref() {
             next.push(pair[0] + pair[1]);

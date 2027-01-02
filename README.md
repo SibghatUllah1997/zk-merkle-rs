@@ -5,7 +5,7 @@
 Fast, tiny, no_std-friendly SHA-256 Merkle tree with inclusion proofs and a clean API.
 
 [![CI](https://github.com/SibghatUllah1997/zk-merkle-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SibghatUllah1997/zk-merkle-rs/actions/workflows/ci.yml)
-![MSRV](https://img.shields.io/badge/MSRV-1.64%2B-blue)
+![MSRV](https://img.shields.io/badge/MSRV-1.75-blue)
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
 </div>
@@ -46,6 +46,8 @@ Add to your `Cargo.toml` (git until published):
 [dependencies]
 merkle-tree = { git = "https://github.com/SibghatUllah1997/zk-merkle-rs", features = ["serde"] }
 ```
+
+It builds on Rust 1.75 and newer. If you stay on a version that old, start from the versions in this repo's `Cargo.lock`, because newer releases of some dependencies need more.
 
 no_std users can disable `std`:
 ```toml

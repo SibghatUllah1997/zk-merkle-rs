@@ -784,7 +784,7 @@ mod tests {
                 let end = tree.layer_offsets[level + 1];
                 assert_eq!(end - start, expected_len, "n={n} level={level}");
                 assert_eq!(tree.layer(level).len(), expected_len);
-                expected_len = (expected_len + 1) / 2;
+                expected_len = expected_len.div_ceil(2);
             }
             assert_eq!(tree.root(), tree.hashes.last().copied());
             assert_eq!(tree.hashes.capacity(), tree.hashes.len());

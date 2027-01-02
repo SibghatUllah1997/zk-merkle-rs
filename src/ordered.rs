@@ -459,7 +459,7 @@ impl OrderedSumTree {
         let mut layers = Vec::new();
         let mut layer: Vec<OrderedNode> = leaves.iter().map(OrderedNode::from_leaf).collect();
         while layer.len() > 1 {
-            let mut next = Vec::with_capacity((layer.len() + 1) / 2);
+            let mut next = Vec::with_capacity(layer.len().div_ceil(2));
             for pair in layer.chunks(2) {
                 next.push(match pair {
                     [left, right] => OrderedNode::join(left, right)?,

@@ -283,7 +283,7 @@ impl IndexedInclusionProof {
         }
         self.proof
             .rebuild_root(hasher)
-            .map_or(false, |root| commitment.opens_to(&root))
+            .is_some_and(|root| commitment.opens_to(&root))
     }
 
     /// Leaf hash as lowercase hex.
@@ -526,7 +526,7 @@ impl CompactMultiProof {
         commitment.leaves() == Some(self.leaf_count)
             && self
                 .rebuild_root(hasher)
-                .map_or(false, |root| commitment.opens_to(&root))
+                .is_some_and(|root| commitment.opens_to(&root))
     }
 
     /// `true` when the claimed leaves and siblings lead to `root`.

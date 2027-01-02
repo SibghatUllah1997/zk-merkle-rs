@@ -224,7 +224,7 @@ proptest! {
             }
             previous_end = Some(start + layer.len() * 32);
             covered += layer.len();
-            expected_len = (expected_len + 1) / 2;
+            expected_len = expected_len.div_ceil(2);
         }
         prop_assert_eq!(covered, tree.hash_count());
         let root = tree.root().expect("non-empty");

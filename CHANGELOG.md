@@ -6,6 +6,9 @@
 - Setting the same limit twice is an error. The last one used to win, so a flag added at the end of a script could quietly replace a stricter one.
 - `SumDiffLimits::set` sets a limit by its name, and `SumDiffLimits::NAMES` lists the names, so limits can come from a config file. An unknown name returns `UnknownSumDiffLimit`.
 - **Breaking:** `cli::Command::SumDiff` holds the limits as a list and the display flags as a `SumDiffView`.
+- The oldest supported Rust is 1.75. The manifest said 1.64, but nothing tested that, and it was wrong: the crate itself needs 1.65, and the Poseidon feature needs 1.75. CI now runs the tests with and without features on the version that `Cargo.toml` names.
+- `Cargo.lock` is in the repository, with dependencies that build on that version. It also tells you which `wasm-bindgen-cli` to install, as the book always said. The five crates that were listed only to hold back a version are no longer dependencies.
+- Splitting data into chunks of nearly `usize::MAX` bytes no longer overflows. It panicked in debug builds, and in release builds `chunk_count` returned 0.
 
 ## 2027-01-01
 

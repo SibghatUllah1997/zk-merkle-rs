@@ -23,7 +23,7 @@ fn empty_leaf_padded_root(items: &[String]) -> [u8; 32] {
 fn promote_odd_root(items: &[String]) -> [u8; 32] {
     let mut layer: Vec<[u8; 32]> = items.iter().map(|s| hash_leaf(s.as_bytes())).collect();
     while layer.len() > 1 {
-        let mut next = Vec::with_capacity((layer.len() + 1) / 2);
+        let mut next = Vec::with_capacity(layer.len().div_ceil(2));
         let mut i = 0;
         while i + 1 < layer.len() {
             next.push(hash_nodes(&layer[i], &layer[i + 1]));

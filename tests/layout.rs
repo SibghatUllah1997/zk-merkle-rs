@@ -13,7 +13,7 @@ fn expected_layer_lens(leaf_count: usize) -> Vec<usize> {
         if n == 1 {
             break;
         }
-        n = (n + 1) / 2;
+        n = n.div_ceil(2);
     }
     lens
 }

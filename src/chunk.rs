@@ -85,7 +85,7 @@ pub fn chunk_count(len: usize, chunk_size: usize) -> Result<usize, ChunkSizeErro
     if len == 0 {
         return Ok(0);
     }
-    Ok((len + chunk_size - 1) / chunk_size)
+    Ok(len.div_ceil(chunk_size))
 }
 
 /// Split `data` into contiguous slices of at most `chunk_size` bytes.
@@ -237,6 +237,16 @@ mod tests {
                 chunk_count(data.len(), size).unwrap(),
                 chunk_bytes(&data, size).unwrap().len()
             );
+        }
+    }
+
+    #[test]
+    fn a_huge_size_gives_one_chunk() {
+        for size in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(chunk_count(3, size), Ok(1));
+            assert_eq!(chunk_count(usize::MAX, size - 1), Ok(2));
+            assert_eq!(Chunks::new(b"abc", size).unwrap().len(), 1);
+            assert_eq!(chunk_bytes(b"abc", size).unwrap(), [b"abc"]);
         }
     }
 
